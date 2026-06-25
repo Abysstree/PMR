@@ -1,0 +1,33 @@
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Environments and local settings
+.venv/
+venv/
+.env
+.idea/
+.vscode/
+
+# Datasets, weights, and generated artifacts
+data/
+datasets/
+weights/
+checkpoints/
+outputs/
+results/
+runs/
+demo_dir/
+pretrain_model/
+uhdm_data/
+*.ckpt
+*.pth
+*.pt
+*.onnx
+
+# System files
+.DS_Store
+Thumbs.db

@@ -1,0 +1,14 @@
+name: pmr
+channels:
+  - conda-forge
+dependencies:
+  - python=3.13
+  - pip
+  - pip:
+      - --extra-index-url https://download.pytorch.org/whl/cu128
+      - torch==2.11.0+cu128
+      - torchvision==0.26.0+cu128
+      - gdown==6.1.0
+      - pillow==12.2.0
+      - pyyaml==6.0.3
+      - tqdm==4.67.3
