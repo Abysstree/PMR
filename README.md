@@ -19,20 +19,7 @@ When photographing a digital display, two coupled physical processes degrade the
 
 ## 2. Pipeline Overview
 
-```mermaid
-flowchart LR
-    A["Input Photo (4K / 18MP)"] --> B["EXIF Orientation Fix"]
-    B --> C{"Optional: FFT Grid<br/>Scale Router"}
-    C -->|"period >= 4.5 px"| D["Nyquist-Guided Downscale"]
-    C -->|"normal pitch"| E["Native Resolution"]
-    D --> F["ESDNet Base (FP16 / FP32)"]
-    E --> F
-    F --> G{"Optional: Physics-Aware<br/>Post-Processing"}
-    G --> H["Local 2D STFT Spectral Gate (Y)<br/>+ ISP Tone Anchor"]
-    G --> I["Direct ESDNet Output"]
-    H --> J["Restored PNG + metrics.jsonl<br/>+ Collages / Wipe GIFs / Gradio"]
-    I --> J
-```
+![Pipeline Overview](assets/showcase/pipeline.svg)
 
 ---
 

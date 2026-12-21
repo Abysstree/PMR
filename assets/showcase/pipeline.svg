@@ -1,0 +1,105 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 312" width="1240" height="312" role="img" aria-label="PMR Photo Moire Removal Pipeline Overview">
+  <defs>
+    <style>
+      .bg { fill: #0d1117; stroke: #30363d; stroke-width: 1.5; }
+      .box { fill: #161b22; stroke: #3b434f; stroke-width: 1.5; }
+      .box-core { fill: #172336; stroke: #3b82f6; stroke-width: 2; }
+      .box-opt { fill: #1c192b; stroke: #8b5cf6; stroke-width: 1.6; stroke-dasharray: 6 4; }
+      .box-out { fill: #112620; stroke: #10b981; stroke-width: 1.8; }
+      .title { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; font-size: 13.5px; font-weight: 700; fill: #f0f6fc; text-anchor: middle; }
+      .sub { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; font-size: 11.5px; font-weight: 400; fill: #9aa7b8; text-anchor: middle; }
+      .legend { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; font-size: 11.5px; font-weight: 400; fill: #9aa7b8; text-anchor: start; }
+      .badge { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; font-size: 10px; font-weight: 700; text-anchor: middle; letter-spacing: 0.4px; }
+      .wire { fill: none; stroke: #7d8590; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+      .wire-opt { fill: none; stroke: #a78bfa; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+      .grp { fill: none; stroke: #30363d; stroke-width: 1.2; stroke-dasharray: 4 4; }
+    </style>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#7d8590"/>
+    </marker>
+    <marker id="arrow-opt" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#a78bfa"/>
+    </marker>
+  </defs>
+
+  <!-- Outer Card -->
+  <rect class="bg" x="2" y="2" width="1236" height="308" rx="12"/>
+
+  <!-- Stage Headers -->
+  <text class="badge" x="108" y="30" fill="#7d8590">1. INPUT &amp; PREP</text>
+  <text class="badge" x="385" y="30" fill="#a78bfa">2. SCALE ROUTING (OPTIONAL)</text>
+  <text class="badge" x="636" y="30" fill="#60a5fa">3. BACKBONE</text>
+  <text class="badge" x="895" y="30" fill="#a78bfa">4. PHYSICS-AWARE POST (OPTIONAL)</text>
+  <text class="badge" x="1140" y="30" fill="#34d399">5. DELIVERABLES</text>
+
+  <!-- Group Dashed Boxes -->
+  <rect class="grp" x="240" y="44" width="290" height="218" rx="10"/>
+  <rect class="grp" x="750" y="44" width="290" height="218" rx="10"/>
+
+  <!-- Stage 1: Input + EXIF -->
+  <rect class="box" x="24" y="110" width="168" height="86" rx="9"/>
+  <text class="title" x="108" y="141">Input Moiré Photo</text>
+  <text class="sub" x="108" y="161">1080p / 4K / 18MP DSLR</text>
+  <text class="sub" x="108" y="178">+ EXIF Orientation Fix</text>
+
+  <!-- Wire 1 -> Stage 2 branches -->
+  <path class="wire-opt" d="M 192 153 L 220 153 L 220 102 L 252 102" marker-end="url(#arrow-opt)"/>
+  <path class="wire" d="M 192 153 L 220 153 L 220 212 L 252 212" marker-end="url(#arrow)"/>
+
+  <!-- Stage 2 Top: FFT Scale Router -->
+  <rect class="box-opt" x="256" y="58" width="258" height="88" rx="9"/>
+  <text class="title" x="385" y="86">FFT Grid Scale Router</text>
+  <text class="sub" x="385" y="106">If LCD period &gt;= 4.5 px (e.g. 11.9 px)</text>
+  <text class="sub" x="385" y="124">Nyquist downscale (0.25x, ~15x faster)</text>
+
+  <!-- Stage 2 Bottom: Native Path -->
+  <rect class="box" x="256" y="176" width="258" height="72" rx="9"/>
+  <text class="title" x="385" y="207">Native Resolution Path</text>
+  <text class="sub" x="385" y="227">Pad to 32x · Normal Pitch (&lt; 4.5 px)</text>
+
+  <!-- Wire 2 -> Stage 3 -->
+  <path class="wire-opt" d="M 514 102 L 542 102 L 542 153 L 558 153" marker-end="url(#arrow-opt)"/>
+  <path class="wire" d="M 514 212 L 542 212 L 542 153 L 558 153" marker-end="url(#arrow)"/>
+
+  <!-- Stage 3: ESDNet Backbone -->
+  <rect class="box-core" x="562" y="94" width="148" height="118" rx="10"/>
+  <text class="title" x="636" y="125">ESDNet Base</text>
+  <text class="sub" x="636" y="145">5.93M Params</text>
+  <rect x="578" y="156" width="116" height="20" rx="5" fill="#1e3a5f"/>
+  <text class="badge" x="636" y="170" fill="#93c5fd">PyTorch FP16</text>
+  <rect x="578" y="182" width="116" height="20" rx="5" fill="#143d32"/>
+  <text class="badge" x="636" y="196" fill="#6ee7b7">TensorRT FP16</text>
+
+  <!-- Wire 3 -> Stage 4 branches -->
+  <path class="wire-opt" d="M 710 153 L 732 153 L 732 102 L 762 102" marker-end="url(#arrow-opt)"/>
+  <path class="wire" d="M 710 153 L 732 153 L 732 212 L 762 212" marker-end="url(#arrow)"/>
+
+  <!-- Stage 4 Top: Physics-Aware Post -->
+  <rect class="box-opt" x="766" y="58" width="258" height="88" rx="9"/>
+  <text class="title" x="895" y="86">STFT Gate + ISP Tone Anchor</text>
+  <text class="sub" x="895" y="106">256x256 2D STFT protects stars &amp; HF (Y)</text>
+  <text class="sub" x="895" y="124">Low-freq anchor prevents exposure clip</text>
+
+  <!-- Stage 4 Bottom: Direct Output -->
+  <rect class="box" x="766" y="176" width="258" height="72" rx="9"/>
+  <text class="title" x="895" y="207">Direct ESDNet Output</text>
+  <text class="sub" x="895" y="227">Unmodified Baseline Restoration</text>
+
+  <!-- Wire 4 -> Stage 5 -->
+  <path class="wire-opt" d="M 1024 102 L 1046 102 L 1046 153 L 1060 153" marker-end="url(#arrow-opt)"/>
+  <path class="wire" d="M 1024 212 L 1046 212 L 1046 153 L 1060 153" marker-end="url(#arrow)"/>
+
+  <!-- Stage 5: Deliverables -->
+  <rect class="box-out" x="1064" y="94" width="152" height="118" rx="10"/>
+  <text class="title" x="1140" y="124">Restored Output</text>
+  <text class="sub" x="1140" y="146">Lossless PNG</text>
+  <text class="sub" x="1140" y="164">metrics.jsonl</text>
+  <text class="sub" x="1140" y="182">Collages / Wipe GIF</text>
+  <text class="sub" x="1140" y="200">Gradio / HTML Gallery</text>
+
+  <!-- Clean Bottom Legend -->
+  <line x1="256" y1="286" x2="288" y2="286" class="wire-opt" stroke-dasharray="5 3"/>
+  <text class="legend" x="298" y="290">Zero-training physics-aware modules (opt-in)</text>
+  <line x1="766" y1="286" x2="798" y2="286" class="wire"/>
+  <text class="legend" x="808" y="290">Default baseline path</text>
+</svg>
