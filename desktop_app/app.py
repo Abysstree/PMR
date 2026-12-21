@@ -1,16 +1,19 @@
-"""PMR Studio — Minimalist Windows Desktop Application (pywebview + DirectML ONNX).
+"""PMR Studio — Frameless Atmospheric Windows Desktop App (pywebview + DirectML ONNX).
 
-Double-click PMRStudio.exe to launch a native Edge WebView2 window with:
-- Drag-and-drop or native file picker for Videos (MP4/MOV/MKV/AVI) and Photos (JPG/PNG/WEBP)
-- Interactive real-time Before/After split slider with timeline scrubbing & 1:1 zoom
-- Optional 4-corner Perspective Screen Rectification to eliminate monitor bezels
-- 3 curated presets (Screen-Capture HD / Wide Moiré / Pure Research) + fine controls
-- Background NVENC / x264 export with real-time FPS, ETA, cancel, and one-click folder reveal
+Features:
+- True frameless Win11 window (native rounded corners, DWM shadow & optional Acrylic glass backdrop)
+- Smooth 8-way native Win32 edge/corner resizing + custom thin-stroke window controls
+- 4 selectable themes (Vinyl Dusk / Porcelain Mist / Nordic Fjord / Translucent Acrylic)
+- Dynamic ambient lighting extracted from loaded video/photo frames
+- Drag-and-drop or native file picker, live Before/After split preview, timeline scrub,
+  4-corner perspective screen rectification, on-demand glass tuning drawer, and NVENC/x264 export
 """
 
 from __future__ import annotations
 
 import base64
+import ctypes
+from ctypes import wintypes
 import io
 import os
 import subprocess
@@ -38,6 +41,79 @@ from engine import (
     read_video_frame_rgb,
 )
 
+# Win32 / DWM constants for frameless rounded corners, Acrylic backdrop, and smooth native resize
+WM_NCLBUTTONDOWN = 0x00A1
+HT_MAP = {
+    "n": 12,   # HTTOP
+    "s": 15,   # HTBOTTOM
+    "w": 10,   # HTLEFT
+    "e": 11,   # HTRIGHT
+    "nw": 13,  # HTTOPLEFT
+    "ne": 14,  # HTTOPRIGHT
+    "sw": 16,  # HTBOTTOMLEFT
+    "se": 17,  # HTBOTTOMRIGHT
+}
+
+
+class MARGINS(ctypes.Structure):
+    _fields_ = [
+        ("cxLeftWidth", ctypes.c_int),
+        ("cxRightWidth", ctypes.c_int),
+        ("cyTopHeight", ctypes.c_int),
+        ("cyBottomHeight", ctypes.c_int),
+    ]
+
+
+def _get_hwnd_from_window(window: webview.Window) -> int:
+    try:
+        native = getattr(window, "native", None)
+        if native is not None and hasattr(native, "Handle"):
+            return int(native.Handle.ToInt64())
+    except Exception:
+        pass
+    # Fallback: locate top-level visible window belonging to current PID
+    if os.name != "nt":
+        return 0
+    user32 = ctypes.windll.user32
+    my_pid = os.getpid()
+    found = []
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def enum_cb(hwnd, lparam):
+        if not user32.IsWindowVisible(hwnd):
+            return True
+        pid = wintypes.DWORD()
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        if pid.value == my_pid:
+            rect = wintypes.RECT()
+            user32.GetWindowRect(hwnd, ctypes.byref(rect))
+            if (rect.right - rect.left) > 300 and (rect.bottom - rect.top) > 200:
+                found.append(hwnd)
+        return True
+
+    user32.EnumWindows(enum_cb, 0)
+    return found[0] if found else 0
+
+
+def apply_win11_frameless_chrome(hwnd: int, backdrop: str = "none", dark: bool = True):
+    """Apply native Windows 11 rounded corners, shadow, and optional Acrylic translucent backdrop."""
+    if os.name != "nt" or not hwnd:
+        return
+    try:
+        dwmapi = ctypes.windll.dwmapi
+        # DWMWA_USE_IMMERSIVE_DARK_MODE (20)
+        dwmapi.DwmSetWindowAttribute(hwnd, 20, ctypes.byref(ctypes.c_int(1 if dark else 0)), 4)
+        # DWMWA_WINDOW_CORNER_PREFERENCE (33): DWMWCP_ROUND = 2
+        dwmapi.DwmSetWindowAttribute(hwnd, 33, ctypes.byref(ctypes.c_int(2)), 4)
+        # Extend DWM frame so rounded corners + shadow + Acrylic composite cleanly
+        margins = MARGINS(-1, -1, -1, -1) if backdrop == "acrylic" else MARGINS(1, 1, 1, 1)
+        dwmapi.DwmExtendFrameIntoClientArea(hwnd, ctypes.byref(margins))
+        # DWMWA_SYSTEMBACKDROP_TYPE (38): 1=None, 2=Mica, 3=Acrylic(TransientWindow), 4=Tabbed
+        bd_val = 3 if backdrop == "acrylic" else 1
+        dwmapi.DwmSetWindowAttribute(hwnd, 38, ctypes.byref(ctypes.c_int(bd_val)), 4)
+    except Exception:
+        pass
+
 
 def encode_rgb_jpeg_b64(rgb_u8: np.ndarray, max_edge: int = 1600, quality: int = 90) -> str:
     h, w = rgb_u8.shape[:2]
@@ -49,11 +125,23 @@ def encode_rgb_jpeg_b64(rgb_u8: np.ndarray, max_edge: int = 1600, quality: int =
     return "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode("ascii")
 
 
+def make_ambient_backdrop_b64(rgb_u8: np.ndarray) -> str:
+    """Create a tiny ultra-smooth blurred ambient backdrop JPEG (<3 KB) for NetEase-style fluid lighting."""
+    small = cv2.resize(rgb_u8, (48, 28), interpolation=cv2.INTER_AREA)
+    blurred = cv2.GaussianBlur(small, (0, 0), 5.0)
+    buf = io.BytesIO()
+    Image.fromarray(blurred).save(buf, format="JPEG", quality=75)
+    return "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode("ascii")
+
+
 class PMRStudioAPI:
     """Exposed to the frontend UI via window.pywebview.api.*."""
 
     def __init__(self):
         self._window: Optional[webview.Window] = None
+        self._hwnd: int = 0
+        self._is_maximized: bool = False
+
         self._engine: Optional[PMREngine] = None
         self._engine_err: Optional[str] = None
         self._engine_lock = threading.Lock()
@@ -76,12 +164,15 @@ class PMRStudioAPI:
             "result": None,
         }
         self._cancel_event = threading.Event()
-
-        # Warm up DirectML engine in background immediately at app launch so startup feels instant
         threading.Thread(target=self._ensure_engine, daemon=True).start()
 
     def attach_window(self, window: webview.Window):
         self._window = window
+
+    def _ensure_hwnd(self) -> int:
+        if not self._hwnd and self._window is not None:
+            self._hwnd = _get_hwnd_from_window(self._window)
+        return self._hwnd
 
     def _ensure_engine(self) -> PMREngine:
         with self._engine_lock:
@@ -94,6 +185,57 @@ class PMRStudioAPI:
             except Exception as exc:
                 self._engine_err = str(exc)
                 raise
+
+    # ---- Frameless Native Window Controls ----
+    def win_minimize(self) -> dict:
+        if self._window:
+            self._window.minimize()
+        return {"ok": True}
+
+    def win_toggle_maximize(self) -> dict:
+        if self._window:
+            if self._is_maximized:
+                self._window.restore()
+                self._is_maximized = False
+            else:
+                self._window.maximize()
+                self._is_maximized = True
+        return {"ok": True, "maximized": self._is_maximized}
+
+    def win_close(self) -> dict:
+        if self._window:
+            self._window.destroy()
+        return {"ok": True}
+
+    def win_start_move(self) -> dict:
+        hwnd = self._ensure_hwnd()
+        if hwnd and os.name == "nt":
+            try:
+                user32 = ctypes.windll.user32
+                user32.ReleaseCapture()
+                user32.SendMessageW(hwnd, WM_NCLBUTTONDOWN, 2, 0)  # HTCAPTION
+            except Exception:
+                pass
+        return {"ok": True}
+
+    def win_start_resize(self, edge: str) -> dict:
+        ht = HT_MAP.get(edge)
+        hwnd = self._ensure_hwnd()
+        if ht and hwnd and os.name == "nt" and not self._is_maximized:
+            try:
+                user32 = ctypes.windll.user32
+                user32.ReleaseCapture()
+                user32.SendMessageW(hwnd, WM_NCLBUTTONDOWN, ht, 0)
+            except Exception:
+                pass
+        return {"ok": True}
+
+    def set_window_theme(self, theme_id: str) -> dict:
+        hwnd = self._ensure_hwnd()
+        is_light = theme_id == "porcelain"
+        backdrop = "acrylic" if theme_id == "acrylic" else "none"
+        apply_win11_frameless_chrome(hwnd, backdrop=backdrop, dark=not is_light)
+        return {"ok": True}
 
     # ---- App bootstrap & status ----
     def get_init_state(self) -> dict:
@@ -136,7 +278,7 @@ class PMRStudioAPI:
                 return {"ok": False, "error": f"文件不存在：{p}"}
             ext = p.suffix.lower()
             if ext not in VIDEO_EXTS and ext not in IMAGE_EXTS:
-                return {"ok": False, "error": f"不支持的格式 {ext}（支持 MP4/MOV/MKV/AVI/JPG/PNG/WEBP）"}
+                return {"ok": False, "error": f"不支持的格式 {ext}"}
             info = probe_media_info(p)
             self._media_info = info
             self._cached_frame_idx = -1
@@ -161,7 +303,6 @@ class PMRStudioAPI:
         return self._cached_raw_rgb
 
     def get_raw_frame_preview(self, frame_idx: int = 0) -> dict:
-        """Return un-rectified raw frame for 4-corner perspective selection."""
         try:
             raw = self._get_raw_frame(frame_idx)
             return {
@@ -173,7 +314,6 @@ class PMRStudioAPI:
             return {"ok": False, "error": str(exc)}
 
     def render_preview(self, frame_idx: int, config_dict: dict) -> dict:
-        """Process one frame and return Before & After base64 JPEGs + inference ms."""
         try:
             engine = self._ensure_engine()
             raw = self._get_raw_frame(frame_idx)
@@ -187,6 +327,7 @@ class PMRStudioAPI:
                 "ms": round(ms, 1),
                 "before_b64": encode_rgb_jpeg_b64(before_u8, max_edge=1600, quality=92),
                 "after_b64": encode_rgb_jpeg_b64(after_u8, max_edge=1600, quality=92),
+                "ambient_b64": make_ambient_backdrop_b64(after_u8),
                 "device": engine.device_summary(),
             }
         except Exception as exc:
@@ -208,7 +349,6 @@ class PMRStudioAPI:
         suffix_tag = cfg.preset if cfg.preset in PRESETS else "custom"
         ext = ".mp4" if self._media_info["kind"] == "video" else (".png" if src.suffix.lower() == ".png" else ".jpg")
         out_path = out_dir / f"{src.stem}_{suffix_tag}{ext}"
-        # Avoid silent overwrite if user exports multiple times with same preset
         counter = 1
         while out_path.exists():
             out_path = out_dir / f"{src.stem}_{suffix_tag}_{counter}{ext}"
@@ -323,8 +463,7 @@ def resolve_ui_dir() -> Path:
     raise FileNotFoundError("未找到前端界面目录 ui/index.html")
 
 
-def bind_native_drag_drop(window: webview.Window, api: PMRStudioAPI):
-    """Attach pywebview native file drop handler to receive true OS file paths."""
+def bind_native_drag_drop(window: webview.Window):
     try:
         from webview.dom import DOMEventHandler
 
@@ -346,26 +485,67 @@ def bind_native_drag_drop(window: webview.Window, api: PMRStudioAPI):
         pass
 
 
+def parse_cli_args(argv: list[str]) -> tuple[Optional[str], Optional[str], bool]:
+    media_arg = None
+    theme_arg = None
+    open_tuning = False
+    i = 1
+    while i < len(argv):
+        tok = argv[i]
+        if tok == "--theme" and i + 1 < len(argv):
+            theme_arg = argv[i + 1]
+            i += 2
+        elif tok == "--open-tuning":
+            open_tuning = True
+            i += 1
+        elif tok == "--debug":
+            i += 1
+        elif not tok.startswith("-") and Path(tok).is_file():
+            media_arg = str(Path(tok).resolve())
+            i += 1
+        else:
+            i += 1
+    return media_arg, theme_arg, open_tuning
+
+
 def main():
     ui_dir = resolve_ui_dir()
+    media_arg, theme_arg, open_tuning = parse_cli_args(sys.argv)
     api = PMRStudioAPI()
+
+    webview.settings["DRAG_REGION_DIRECT_TARGET_ONLY"] = True
     window = webview.create_window(
-        title="PMR Studio — 屏摄去摩尔纹与录屏质感修复",
+        title="PMR Studio",
         url=str(ui_dir / "index.html"),
         js_api=api,
-        width=1340,
-        height=840,
-        min_size=(1060, 680),
-        background_color="#0A0C10",
+        width=1260,
+        height=790,
+        min_size=(960, 620),
+        frameless=True,
+        easy_drag=False,
+        shadow=True,
+        transparent=True,
+        resizable=True,
+        background_color="#18171B",
     )
     api.attach_window(window)
 
     def on_loaded():
-        bind_native_drag_drop(window, api)
-        # Optional CLI file argument (supports dragging a file onto PMRStudio.exe icon!)
-        if len(sys.argv) > 1 and Path(sys.argv[1]).is_file():
-            safe = str(Path(sys.argv[1]).resolve()).replace("\\", "\\\\").replace("'", "\\'")
+        hwnd = api._ensure_hwnd()
+        init_theme = theme_arg or "vinyl"
+        apply_win11_frameless_chrome(
+            hwnd,
+            backdrop="acrylic" if init_theme == "acrylic" else "none",
+            dark=(init_theme != "porcelain"),
+        )
+        bind_native_drag_drop(window)
+        if theme_arg:
+            window.evaluate_js(f"window.__pmrSetTheme && window.__pmrSetTheme('{theme_arg}')")
+        if media_arg:
+            safe = media_arg.replace("\\", "\\\\").replace("'", "\\'")
             window.evaluate_js(f"window.__pmrHandleNativeDrop && window.__pmrHandleNativeDrop('{safe}')")
+        if open_tuning:
+            window.evaluate_js("window.__pmrOpenTuning && window.__pmrOpenTuning()")
 
     window.events.loaded += on_loaded
     webview.start(http_server=True, debug=("--debug" in sys.argv))

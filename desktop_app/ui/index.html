@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-theme="vinyl">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -7,68 +7,191 @@
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
-  <div class="app-shell">
-    <!-- Top Minimalist Header -->
-    <header class="topbar">
-      <div class="brand">
-        <div class="brand-mark" aria-hidden="true">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
-            <rect x="2.5" y="4.5" width="19" height="15" rx="3.5" stroke="currentColor" stroke-width="1.6"/>
-            <path d="M7.5 15.5C9.5 11.5 11.5 11.5 12 12C12.5 12.5 14.5 12.5 16.5 8.5" stroke="#5B9BFF" stroke-width="1.8" stroke-linecap="round"/>
-            <circle cx="16.5" cy="8.5" r="1.4" fill="#5B9BFF"/>
-          </svg>
-        </div>
-        <span class="brand-name">PMR Studio</span>
-        <span class="brand-ver">v0.1</span>
-        <div class="hw-pill" id="hwBadge" title="本地推理引擎状态">
-          <span class="dot loading" id="hwDot"></span>
-          <span id="hwText">正在初始化推理引擎…</span>
-        </div>
-      </div>
+  <div class="window-frame" id="windowFrame">
+    <!-- Native 8-way frameless resize edges -->
+    <div class="resize-edge edge-n" data-edge="n"></div>
+    <div class="resize-edge edge-s" data-edge="s"></div>
+    <div class="resize-edge edge-w" data-edge="w"></div>
+    <div class="resize-edge edge-e" data-edge="e"></div>
+    <div class="resize-edge edge-nw" data-edge="nw"></div>
+    <div class="resize-edge edge-ne" data-edge="ne"></div>
+    <div class="resize-edge edge-sw" data-edge="sw"></div>
+    <div class="resize-edge edge-se" data-edge="se"></div>
 
-      <div class="media-pill hidden" id="mediaPill">
-        <span class="media-name" id="mediaName"></span>
-        <span class="sep">·</span>
-        <span class="media-meta" id="mediaMeta"></span>
-      </div>
+    <!-- Atmospheric Multi-Layer Backdrop -->
+    <div class="ambient-layer" aria-hidden="true">
+      <div class="ambient-base"></div>
+      <div class="ambient-orb orb-a"></div>
+      <div class="ambient-orb orb-b"></div>
+      <div class="ambient-orb orb-c"></div>
+      <img class="ambient-media" id="ambientMedia" alt="" />
+      <div class="ambient-veil"></div>
+      <div class="ambient-grain"></div>
+    </div>
 
-      <div class="topbar-actions">
-        <button class="btn-ghost" id="btnOpenTop" type="button">
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
-            <polyline points="17 8 12 3 7 8"/>
-            <line x1="12" y1="3" x2="12" y2="15"/>
-          </svg>
-          <span>打开文件</span>
-        </button>
-      </div>
-    </header>
-
-    <!-- Main Asymmetric Studio Workspace -->
-    <main class="workspace">
-      <!-- Left Visual Preview Stage -->
-      <section class="stage" id="stage">
-        <!-- Empty Dropzone State -->
-        <div class="dropzone" id="dropzone">
-          <div class="drop-glow" aria-hidden="true"></div>
-          <div class="drop-card" id="dropCard">
-            <div class="drop-icon">
-              <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
-                <rect x="2" y="4" width="20" height="16" rx="3"/>
-                <path d="M10 9.5l5 2.5-5 2.5V9.5z" fill="currentColor" stroke="none"/>
-              </svg>
-            </div>
-            <h1>拖入屏摄视频或照片</h1>
-            <p class="drop-sub">消除屏摄彩虹摩尔纹，一键还原通透高清的录屏观感</p>
-            <button class="btn-primary-hero" id="btnOpenHero" type="button">选择视频或图片</button>
-            <div class="drop-formats">MP4 · MOV · MKV · AVI · JPG · PNG · 本地 GPU 离线处理</div>
+    <!-- Foreground Content Shell -->
+    <div class="app-shell">
+      <!-- Unified Floating Frameless Header -->
+      <header class="topbar pywebview-drag-region" id="topbar">
+        <div class="topbar-left">
+          <button class="icon-btn back-btn hidden" id="btnBackHome" type="button" title="返回主页">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="6 9 12 15 18 9"/>
+            </svg>
+          </button>
+          <div class="brand-lockup">
+            <span class="brand-pmr">PMR</span>
+            <span class="brand-studio">Studio</span>
           </div>
         </div>
 
-        <!-- Loaded Media Interactive Canvas -->
-        <div class="viewer hidden" id="viewer">
-          <div class="canvas-viewport" id="canvasViewport">
-            <!-- Split Compare Container -->
+        <!-- NetEase-inspired Floating Mode Capsule -->
+        <nav class="mode-capsule" id="modeCapsule" aria-label="修复模式">
+          <button class="capsule-item active" data-preset="screen_hd" type="button">录屏高清</button>
+          <button class="capsule-item" data-preset="wide_moire" type="button">宽纹清理</button>
+          <button class="capsule-item" data-preset="pure_research" type="button">纯净科研</button>
+        </nav>
+
+        <!-- Right Controls + Minimalist Frameless Window Chrome -->
+        <div class="topbar-right">
+          <button class="chrome-pill" id="btnThemeToggle" type="button" title="切换界面主题">
+            <span class="theme-swatch-mini" id="themeSwatchMini"></span>
+            <span id="themeNameMini">黑胶流光</span>
+          </button>
+
+          <span class="chrome-sep" aria-hidden="true"></span>
+
+          <div class="win-controls">
+            <button class="win-btn" id="btnWinMin" type="button" aria-label="最小化" title="最小化">
+              <svg width="12" height="12" viewBox="0 0 12 12" fill="none">
+                <line x1="2" y1="6" x2="10" y2="6" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>
+              </svg>
+            </button>
+            <button class="win-btn" id="btnWinMax" type="button" aria-label="最大化" title="最大化 / 还原">
+              <svg width="12" height="12" viewBox="0 0 12 12" fill="none">
+                <rect x="2.2" y="2.2" width="7.6" height="7.6" rx="1.4" stroke="currentColor" stroke-width="1.15"/>
+              </svg>
+            </button>
+            <button class="win-btn close" id="btnWinClose" type="button" aria-label="关闭" title="关闭">
+              <svg width="12" height="12" viewBox="0 0 12 12" fill="none">
+                <line x1="2.6" y1="2.6" x2="9.4" y2="9.4" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>
+                <line x1="9.4" y1="2.6" x2="2.6" y2="9.4" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>
+              </svg>
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <!-- Floating Theme Switcher Popover -->
+      <div class="popover theme-popover hidden" id="themePopover">
+        <div class="popover-title">氛围主题</div>
+        <div class="theme-grid">
+          <button class="theme-option active" data-theme="vinyl" type="button">
+            <span class="theme-orb orb-vinyl"></span>
+            <span class="theme-meta">
+              <strong>黑胶流光</strong>
+              <small>深暖丝绒 · 沉浸光晕</small>
+            </span>
+          </button>
+          <button class="theme-option" data-theme="porcelain" type="button">
+            <span class="theme-orb orb-porcelain"></span>
+            <span class="theme-meta">
+              <strong>晨雾宣白</strong>
+              <small>柔光浅灰 · 澄澈通透</small>
+            </span>
+          </button>
+          <button class="theme-option" data-theme="fjord" type="button">
+            <span class="theme-orb orb-fjord"></span>
+            <span class="theme-meta">
+              <strong>暮海蓝调</strong>
+              <small>静谧雾蓝 · 影院调色</small>
+            </span>
+          </button>
+          <button class="theme-option" data-theme="acrylic" type="button">
+            <span class="theme-orb orb-acrylic"></span>
+            <span class="theme-meta">
+              <strong>冰透毛玻璃</strong>
+              <small>Win11 真实桌面半透</small>
+            </span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Main Stage Area -->
+      <main class="main-stage" id="mainStage">
+        <!-- Empty State: Asymmetric Editorial Hero (Zero AI Card Box) -->
+        <section class="hero-stage" id="heroStage">
+          <div class="hero-visual" id="heroVisual" title="点击或拖入文件">
+            <div class="optical-disc">
+              <svg class="disc-svg" viewBox="0 0 320 320" fill="none">
+                <defs>
+                  <radialGradient id="discBody" cx="35%" cy="30%" r="72%">
+                    <stop offset="0%" stop-color="rgba(255,255,255,0.12)"/>
+                    <stop offset="48%" stop-color="rgba(255,255,255,0.03)"/>
+                    <stop offset="100%" stop-color="rgba(0,0,0,0.38)"/>
+                  </radialGradient>
+                  <radialGradient id="coreGlow" cx="42%" cy="36%" r="65%">
+                    <stop offset="0%" stop-color="var(--disc-core-a)"/>
+                    <stop offset="100%" stop-color="var(--disc-core-b)"/>
+                  </radialGradient>
+                  <linearGradient id="rimShine" x1="0" y1="0" x2="320" y2="320" gradientUnits="userSpaceOnUse">
+                    <stop offset="0%" stop-color="rgba(255,255,255,0.34)"/>
+                    <stop offset="45%" stop-color="rgba(255,255,255,0.05)"/>
+                    <stop offset="100%" stop-color="rgba(255,255,255,0.18)"/>
+                  </linearGradient>
+                </defs>
+                <!-- Outer sculpted disc ring + spinning moiré grooves -->
+                <g class="disc-spin">
+                  <circle cx="160" cy="160" r="146" fill="url(#discBody)" stroke="url(#rimShine)" stroke-width="1.2"/>
+                  <!-- Fine moiré interference grooves dissolving inward -->
+                  <circle cx="160" cy="160" r="134" stroke="var(--disc-groove)" stroke-width="0.7" stroke-dasharray="3 3" opacity="0.65"/>
+                  <circle cx="160" cy="160" r="124" stroke="var(--disc-groove)" stroke-width="0.7" opacity="0.5"/>
+                  <circle cx="160" cy="160" r="114" stroke="var(--disc-groove)" stroke-width="0.65" stroke-dasharray="6 2.5" opacity="0.45"/>
+                  <circle cx="160" cy="160" r="104" stroke="var(--disc-groove)" stroke-width="0.6" opacity="0.35"/>
+                  <circle cx="160" cy="160" r="94" stroke="var(--disc-groove)" stroke-width="0.6" opacity="0.28"/>
+                  <!-- Subtle specular light arcs -->
+                  <path d="M62 94 A118 118 0 0 1 226 62" stroke="rgba(255,255,255,0.2)" stroke-width="1.2" stroke-linecap="round"/>
+                  <path d="M258 226 A118 118 0 0 1 94 258" stroke="rgba(255,255,255,0.1)" stroke-width="1" stroke-linecap="round"/>
+                </g>
+                <!-- Stationary crystal-clear optical lens core -->
+                <circle cx="160" cy="160" r="68" fill="url(#coreGlow)" stroke="rgba(255,255,255,0.22)" stroke-width="1.1"/>
+                <circle cx="160" cy="160" r="46" stroke="rgba(255,255,255,0.14)" stroke-width="0.8"/>
+                <!-- Stationary center play chevron -->
+                <path d="M154 148L173 160L154 172V148Z" fill="var(--text-primary)" opacity="0.88"/>
+              </svg>
+            </div>
+          </div>
+
+          <div class="hero-copy">
+            <div class="hero-eyebrow">OPTICAL DEMOIRÉ · SCREEN CLARITY</div>
+            <h1 class="hero-title">抹去屏摄摩尔纹，<br />重现如录屏般通透</h1>
+            <p class="hero-desc">
+              直接拖入任意屏摄视频或照片。融合频域波纹抑制、去反光黑位重构与游戏级边缘锐化，一键摆脱“古法录制”观感。
+            </p>
+
+            <div class="hero-actions">
+              <button class="btn-glass-primary" id="btnOpenHero" type="button">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+                  <polyline points="17 8 12 3 7 8"/>
+                  <line x1="12" y1="3" x2="12" y2="15"/>
+                </svg>
+                <span>导入视频或照片</span>
+              </button>
+              <span class="hero-formats">MP4 · MOV · MKV · JPG · PNG</span>
+            </div>
+
+            <div class="hero-status" id="heroStatus">
+              <span class="status-dot loading" id="hwDot"></span>
+              <span id="hwText">正在唤醒本地 GPU 推理引擎…</span>
+            </div>
+          </div>
+        </section>
+
+        <!-- Loaded Media Cinema Preview Stage -->
+        <section class="cinema-stage hidden" id="cinemaStage">
+          <div class="cinema-viewport" id="canvasViewport">
+            <!-- Split Compare Frame -->
             <div class="compare-frame" id="compareFrame">
               <img id="imgAfter" alt="修复后预览" draggable="false" />
               <div class="before-layer" id="beforeLayer">
@@ -76,26 +199,26 @@
               </div>
 
               <div class="split-line" id="splitLine">
-                <div class="split-handle" id="splitHandle" aria-label="拖动对比">
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <div class="split-handle" aria-label="拖动对比">
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                     <polyline points="9 18 3 12 9 6"/>
                     <polyline points="15 6 21 12 15 18"/>
                   </svg>
                 </div>
               </div>
 
-              <div class="tag-badge tag-left">原片</div>
-              <div class="tag-badge tag-right">
-                <span id="previewTagText">修复预览</span>
-                <span class="tag-ms" id="previewMs"></span>
-              </div>
+              <span class="canvas-chip chip-left">原片</span>
+              <span class="canvas-chip chip-right">
+                <span id="previewTagText">录屏高清</span>
+                <span class="chip-ms" id="previewMs"></span>
+              </span>
             </div>
 
             <!-- 4-Corner Perspective Rectify Overlay -->
             <div class="rectify-frame hidden" id="rectifyFrame">
               <img id="imgRectifyRaw" alt="框选屏幕四角" draggable="false" />
-              <svg class="rectify-svg" id="rectifySvg" viewBox="0 0 1000 1000" preserveAspectRatio="none">
-                <polygon id="rectifyPoly" points="60,60 940,60 940,940 60,940" />
+              <svg class="rectify-svg" viewBox="0 0 1000 1000" preserveAspectRatio="none">
+                <polygon id="rectifyPoly" points="40,40 960,40 960,960 40,960" />
               </svg>
               <div class="corner-handle" data-idx="0" title="左上角"><span>1</span></div>
               <div class="corner-handle" data-idx="1" title="右上角"><span>2</span></div>
@@ -103,7 +226,7 @@
               <div class="corner-handle" data-idx="3" title="左下角"><span>4</span></div>
 
               <div class="rectify-bar">
-                <span>拖动 4 个顶点对齐显示器画面四角</span>
+                <span>拖动 4 个顶点对齐显示器画面边缘</span>
                 <div class="rectify-actions">
                   <button class="btn-mini" id="btnRectifyReset" type="button">重置</button>
                   <button class="btn-mini" id="btnRectifyCancel" type="button">取消</button>
@@ -112,122 +235,124 @@
               </div>
             </div>
 
-            <!-- Subtle Rendering Spinner -->
             <div class="render-pill hidden" id="renderPill">
               <span class="spinner"></span>
-              <span>实时渲染预览…</span>
+              <span>渲染预览</span>
             </div>
           </div>
+        </section>
+      </main>
 
-          <!-- Floating Bottom Dock -->
-          <div class="stage-dock">
-            <div class="scrubber-wrap hidden" id="scrubberWrap">
-              <span class="time-readout" id="timeCur">00:00.0</span>
-              <input type="range" class="scrubber" id="frameScrubber" min="0" max="100" value="0" />
-              <span class="time-readout muted" id="timeTotal">00:00.0</span>
-            </div>
-
-            <div class="dock-tools">
-              <div class="seg-control">
-                <button class="seg-btn active" id="btnZoomFit" type="button">适应</button>
-                <button class="seg-btn" id="btnZoom100" type="button">1:1 放大</button>
-              </div>
-
-              <button class="dock-btn" id="btnRectifyToggle" type="button" title="框选显示器四角拉平并裁掉黑边">
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                  <path d="M5 3L19 5L21 20L3 18Z"/>
-                </svg>
-                <span id="rectifyBtnText">框选屏幕拉平</span>
-              </button>
-
-              <button class="dock-btn hidden" id="btnRectifyClear" type="button" title="清除透视拉平">
-                <span>恢复原边框</span>
-              </button>
-            </div>
+      <!-- NetEase-inspired Unified Bottom Control Dock (shown when media loaded) -->
+      <footer class="bottom-dock hidden" id="bottomDock">
+        <!-- Left: Media identity -->
+        <div class="dock-left">
+          <button class="dock-file-btn" id="btnOpenAgain" type="button" title="更换视频或照片">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="2" y="4" width="20" height="16" rx="3"/>
+              <path d="M10 9.5l5 2.5-5 2.5V9.5z" fill="currentColor" stroke="none"/>
+            </svg>
+          </button>
+          <div class="dock-media-text">
+            <div class="dock-media-name" id="mediaName"></div>
+            <div class="dock-media-sub" id="mediaMeta"></div>
           </div>
         </div>
-      </section>
 
-      <!-- Right Minimalist Inspector -->
-      <aside class="inspector">
-        <div class="inspector-scroll">
-          <!-- Presets -->
-          <div class="panel-group">
-            <div class="group-header">
-              <span class="group-title">场景预设</span>
+        <!-- Center: Tools + Slim Video Scrubber -->
+        <div class="dock-center">
+          <div class="center-tools">
+            <button class="tool-tag" id="btnZoomToggle" type="button" title="切换适应窗口 / 1:1 像素放大">1:1 细节</button>
+            <button class="tool-tag" id="btnRectifyToggle" type="button" title="框选显示器四角透视拉平并去除黑边">
+              <span id="rectifyBtnText">框选拉平</span>
+            </button>
+            <button class="tool-tag hidden" id="btnRectifyClear" type="button" title="清除拉平">恢复边框</button>
+            <button class="tool-tag active" id="btnCompareToggle" type="button" title="导出时同时生成左右对比版">同步对比版</button>
+          </div>
+          <div class="scrubber-row hidden" id="scrubberWrap">
+            <span class="scrub-time" id="timeCur">00:00.0</span>
+            <input type="range" class="scrubber" id="frameScrubber" min="0" max="100" value="0" />
+            <span class="scrub-time muted" id="timeTotal">00:00.0</span>
+          </div>
+        </div>
+
+        <!-- Right: On-demand Tuning Popover + Export Capsule -->
+        <div class="dock-right">
+          <button class="btn-tuning" id="btnTuningToggle" type="button">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round">
+              <line x1="4" y1="6" x2="20" y2="6"/>
+              <line x1="4" y1="12" x2="20" y2="12"/>
+              <line x1="4" y1="18" x2="20" y2="18"/>
+              <circle cx="9" cy="6" r="2.2" fill="var(--surface-solid)"/>
+              <circle cx="15" cy="12" r="2.2" fill="var(--surface-solid)"/>
+              <circle cx="11" cy="18" r="2.2" fill="var(--surface-solid)"/>
+            </svg>
+            <span>微调</span>
+          </button>
+
+          <!-- Primary Export Button / Progress / Done Inline -->
+          <button class="btn-export-pill" id="btnExport" type="button">
+            <span id="btnExportText">导出高清视频</span>
+          </button>
+
+          <div class="inline-progress hidden" id="progressBox">
+            <div class="inline-prog-info">
+              <span id="progPct">0%</span>
+              <span class="muted" id="progMeta">编码中…</span>
             </div>
-            <div class="preset-list" id="presetList">
-              <button class="preset-card active" data-preset="screen_hd" type="button">
-                <div class="preset-top">
-                  <span class="preset-title">录屏高清质感</span>
-                  <span class="preset-badge">推荐</span>
-                </div>
-                <span class="preset-desc">消除波纹 · 去反光灰雾 · 游戏级锐化</span>
-              </button>
-
-              <button class="preset-card" data-preset="wide_moire" type="button">
-                <div class="preset-top">
-                  <span class="preset-title">宽纹强力清理</span>
-                </div>
-                <span class="preset-desc">更大感受野抑制粗彩虹纹 · 强力净色</span>
-              </button>
-
-              <button class="preset-card" data-preset="pure_research" type="button">
-                <div class="preset-top">
-                  <span class="preset-title">科研纯净去纹</span>
-                </div>
-                <span class="preset-desc">1.0× 原分辨率纯去摩尔纹，零画质美化</span>
-              </button>
-            </div>
+            <div class="inline-prog-track"><div class="inline-prog-fill" id="progFill"></div></div>
+            <button class="inline-cancel" id="btnCancel" type="button" title="取消导出">×</button>
           </div>
 
-          <!-- Core Demoire Controls -->
-          <div class="panel-group">
-            <div class="group-header">
-              <span class="group-title">去摩尔纹引擎</span>
+          <div class="inline-done hidden" id="doneCard">
+            <button class="btn-done-pill" id="btnReveal" type="button" title="打开输出文件夹">目录</button>
+            <button class="btn-done-pill primary" id="btnPlay" type="button" title="播放成片">播放成片</button>
+            <button class="btn-done-icon" id="btnReExport" type="button" title="再次导出">↻</button>
+          </div>
+        </div>
+      </footer>
+
+      <!-- On-Demand Floating Frosted Glass Tuning Popover (Zero permanent sidebar wall!) -->
+      <aside class="popover tuning-popover hidden" id="tuningPopover">
+        <div class="tuning-header">
+          <span class="popover-title">画质调音台</span>
+          <div class="seg-mini" id="crfSeg" title="视频导出码率质量">
+            <button class="seg-mini-btn active" data-crf="18" type="button">高清</button>
+            <button class="seg-mini-btn" data-crf="21" type="button">均衡</button>
+          </div>
+        </div>
+
+        <div class="tuning-body">
+          <div class="tune-section">
+            <div class="tune-sec-head">
+              <span>去摩尔纹引擎</span>
+              <span class="tune-val" id="valScale">0.75× 均衡</span>
+            </div>
+            <div class="seg-mini full" id="scaleSeg">
+              <button class="seg-mini-btn" data-scale="1.0" type="button">1.0× 细节</button>
+              <button class="seg-mini-btn active" data-scale="0.75" type="button">0.75× 均衡</button>
+              <button class="seg-mini-btn" data-scale="0.65" type="button">0.65× 宽纹</button>
             </div>
 
-            <div class="control-row">
-              <div class="control-label">
-                <span>去纹尺度</span>
-                <span class="control-val" id="valScale">0.75× 均衡</span>
-              </div>
-              <div class="seg-control full" id="scaleSeg">
-                <button class="seg-btn" data-scale="1.0" type="button">1.0× 细节</button>
-                <button class="seg-btn active" data-scale="0.75" type="button">0.75× 均衡</button>
-                <button class="seg-btn" data-scale="0.65" type="button">0.65× 宽纹</button>
-              </div>
-            </div>
-
-            <div class="control-row">
-              <div class="control-label">
-                <span>色度残纹净化</span>
-                <span class="control-val" id="valChroma">80%</span>
-              </div>
+            <div class="tune-row">
+              <div class="tune-label"><span>色度残纹净化</span><span id="valChroma">80%</span></div>
               <input type="range" class="slider" id="slChroma" min="0" max="100" value="80" />
             </div>
-
-            <div class="control-row">
-              <div class="control-label">
-                <span>原色调锚定</span>
-                <span class="control-val" id="valTone">55%</span>
-              </div>
+            <div class="tune-row">
+              <div class="tune-label"><span>原色调锚定</span><span id="valTone">55%</span></div>
               <input type="range" class="slider" id="slTone" min="0" max="100" value="55" />
             </div>
-
-            <div class="control-row" id="rowTemporal">
-              <div class="control-label">
-                <span>视频时域稳像</span>
-                <span class="control-val" id="valTemporal">25%</span>
-              </div>
+            <div class="tune-row" id="rowTemporal">
+              <div class="tune-label"><span>时域稳像</span><span id="valTemporal">25%</span></div>
               <input type="range" class="slider" id="slTemporal" min="0" max="45" value="25" />
             </div>
           </div>
 
-          <!-- HD Screen-Capture Finish Controls -->
-          <div class="panel-group">
-            <div class="group-header">
-              <span class="group-title">录屏质感增强</span>
+          <div class="tune-divider"></div>
+
+          <div class="tune-section">
+            <div class="tune-sec-head">
+              <span>录屏质感增强</span>
               <label class="switch">
                 <input type="checkbox" id="chkFinish" checked />
                 <span class="switch-track"></span>
@@ -235,90 +360,31 @@
             </div>
 
             <div class="finish-controls" id="finishControls">
-              <div class="control-row">
-                <div class="control-label">
-                  <span>去反光灰雾 · 黑位校准</span>
-                  <span class="control-val" id="valDehaze">65%</span>
-                </div>
+              <div class="tune-row">
+                <div class="tune-label"><span>去反光灰雾 · 黑位</span><span id="valDehaze">65%</span></div>
                 <input type="range" class="slider" id="slDehaze" min="0" max="100" value="65" />
               </div>
-
-              <div class="control-row">
-                <div class="control-label">
-                  <span>高清清晰度 (FidelityFX CAS)</span>
-                  <span class="control-val" id="valSharp">70%</span>
-                </div>
+              <div class="tune-row">
+                <div class="tune-label"><span>清晰度 (FidelityFX CAS)</span><span id="valSharp">70%</span></div>
                 <input type="range" class="slider" id="slSharp" min="0" max="100" value="70" />
               </div>
-
-              <div class="control-row">
-                <div class="control-label">
-                  <span>通透微对比度</span>
-                  <span class="control-val" id="valClarity">16%</span>
-                </div>
+              <div class="tune-row">
+                <div class="tune-label"><span>通透微对比</span><span id="valClarity">16%</span></div>
                 <input type="range" class="slider" id="slClarity" min="0" max="35" value="16" />
               </div>
-
-              <div class="control-row">
-                <div class="control-label">
-                  <span>色彩鲜活度</span>
-                  <span class="control-val" id="valVibrance">20%</span>
-                </div>
+              <div class="tune-row">
+                <div class="tune-label"><span>色彩鲜活度</span><span id="valVibrance">20%</span></div>
                 <input type="range" class="slider" id="slVibrance" min="0" max="40" value="20" />
               </div>
             </div>
           </div>
         </div>
 
-        <!-- Pinned Export Footer -->
-        <div class="export-footer">
-          <div class="export-options">
-            <label class="check-row">
-              <input type="checkbox" id="chkCompare" checked />
-              <span>同时导出左右对比版</span>
-            </label>
-            <div class="seg-control compact" id="crfSeg">
-              <button class="seg-btn active" data-crf="18" type="button">高清</button>
-              <button class="seg-btn" data-crf="21" type="button">均衡</button>
-            </div>
-          </div>
-
-          <button class="btn-export" id="btnExport" type="button" disabled>
-            <span id="btnExportText">请先导入视频或照片</span>
-          </button>
-
-          <!-- Progress Box -->
-          <div class="progress-box hidden" id="progressBox">
-            <div class="progress-top">
-              <span id="progLabel">处理中…</span>
-              <span class="prog-num" id="progPct">0%</span>
-            </div>
-            <div class="progress-track">
-              <div class="progress-fill" id="progFill"></div>
-            </div>
-            <div class="progress-bottom">
-              <span id="progMeta">准备编码…</span>
-              <button class="link-cancel" id="btnCancel" type="button">取消</button>
-            </div>
-          </div>
-
-          <!-- Completion Card -->
-          <div class="done-card hidden" id="doneCard">
-            <div class="done-head">
-              <span class="done-dot"></span>
-              <span class="done-title">导出完成</span>
-              <span class="done-meta" id="doneMeta"></span>
-            </div>
-            <div class="done-actions">
-              <button class="btn-done" id="btnReveal" type="button">打开文件夹</button>
-              <button class="btn-done primary" id="btnPlay" type="button">立即播放</button>
-            </div>
-          </div>
-        </div>
+        <div class="tuning-foot" id="tuningHwFoot">本地推理引擎</div>
       </aside>
-    </main>
+    </div>
 
-    <!-- Subtle Toast Notification -->
+    <!-- Subtle Floating Toast -->
     <div class="toast hidden" id="toast"></div>
   </div>
 
