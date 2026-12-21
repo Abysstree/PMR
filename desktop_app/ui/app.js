@@ -8,7 +8,7 @@ const THEME_LABELS = {
 };
 
 const state = {
-  theme: "vinyl",
+  theme: "fjord",
   media: null,
   presets: {},
   frameIdx: 0,
@@ -60,7 +60,7 @@ function fmtTime(sec) {
 
 // ---- Theme System ----
 function applyTheme(themeId, persist = true) {
-  if (!THEME_LABELS[themeId]) themeId = "vinyl";
+  if (!THEME_LABELS[themeId]) themeId = "fjord";
   state.theme = themeId;
   document.documentElement.setAttribute("data-theme", themeId);
   $("themeNameMini").textContent = THEME_LABELS[themeId];

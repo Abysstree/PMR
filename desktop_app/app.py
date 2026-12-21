@@ -526,13 +526,13 @@ def main():
         shadow=True,
         transparent=True,
         resizable=True,
-        background_color="#18171B",
+        background_color="#17202E",
     )
     api.attach_window(window)
 
     def on_loaded():
         hwnd = api._ensure_hwnd()
-        init_theme = theme_arg or "vinyl"
+        init_theme = theme_arg or "fjord"
         apply_win11_frameless_chrome(
             hwnd,
             backdrop="acrylic" if init_theme == "acrylic" else "none",
