@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <title>Photo Moiré Removal (PMR) — Offline Result Gallery</title>
+  <style>
+    :root { --bg:#0f1117; --card:#171a23; --border:#272c3a; --text:#e8ecf4; --muted:#9aa4b8; --accent:#4ea1ff; }
+    * { box-sizing:border-box; }
+    body { margin:0; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif; background:var(--bg); color:var(--text); line-height:1.55; }
+    header { max-width:1280px; margin:0 auto; padding:36px 24px 16px; border-bottom:1px solid var(--border); }
+    header h1 { margin:0 0 8px; font-size:28px; }
+    header p { margin:0; color:var(--muted); max-width:920px; }
+    .pills { display:flex; flex-wrap:wrap; gap:8px; margin-top:14px; }
+    .pill { background:#1f2534; border:1px solid var(--border); padding:4px 10px; border-radius:999px; font-size:12px; color:#cbd5e1; }
+    main { max-width:1280px; margin:0 auto; padding:24px; }
+    h2 { margin:28px 0 14px; font-size:20px; border-left:4px solid var(--accent); padding-left:10px; }
+    .grid { display:grid; grid-template-columns:1fr; gap:20px; }
+    .card { background:var(--card); border:1px solid var(--border); border-radius:12px; padding:18px; }
+    .card-head { display:flex; justify-content:space-between; align-items:flex-start; gap:12px; flex-wrap:wrap; }
+    .card h3 { margin:0 0 4px; font-size:17px; }
+    .meta { font-size:12px; color:var(--muted); }
+    .desc { margin:10px 0 14px; color:#c8d0e0; font-size:14px; }
+    .tag { padding:3px 10px; border-radius:999px; font-size:12px; font-weight:600; }
+    .tag-good { background:#123726; color:#5eead4; border:1px solid #1f5f45; }
+    .tag-warn { background:#3d2611; color:#fbbf24; border:1px solid #6b4219; }
+    img.collage { width:100%; height:auto; border-radius:8px; border:1px solid var(--border); display:block; }
+    .gif-wrap { margin-top:12px; text-align:center; }
+    .gif-wrap img { max-width:760px; width:100%; border-radius:8px; border:1px solid var(--border); }
+    .subcap { font-size:12px; color:var(--muted); margin-bottom:6px; }
+    table { width:100%; border-collapse:collapse; font-size:13px; background:var(--card); border-radius:10px; overflow:hidden; border:1px solid var(--border); }
+    th, td { padding:9px 11px; border-bottom:1px solid var(--border); text-align:left; vertical-align:top; }
+    th { background:#1d2230; color:#cbd5e1; font-weight:600; }
+    code { background:#222838; padding:1px 5px; border-radius:4px; font-size:12px; }
+    footer { max-width:1280px; margin:32px auto; padding:0 24px 36px; color:var(--muted); font-size:12px; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Photo Moiré Removal (PMR) — Offline Result Gallery</h1>
+    <p>Cross-device 18MP Canon EOS 100D real-world evaluation of UHDM/ESDNet, zero-training physics-aware inference modules (FFT scale routing, ISP tone anchor, local 2D STFT spectral gating), and TensorRT FP16 deployment benchmarks on RTX 5070 Ti.</p>
+    <div class="pills">
+      <span class="pill">Baseline: UHDM / ESDNet (5.93M params)</span>
+      <span class="pill">Dataset: 69 Handheld Canon 18MP Captures</span>
+      <span class="pill">TensorRT FP16: 26.4 ms @ 1080p · 98.3 ms @ 4K · 213.6 ms @ 18MP</span>
+      <span class="pill">5.6× Faster @ 4K · 64% Lower VRAM @ 18MP</span>
+    </div>
+  </header>
+  <main>
+    <h2>1. Cross-Device 18MP Showcase &amp; Honest Limitations</h2>
+    <div class="grid">
+        <article class="card">
+          <div class="card-head">
+            <div>
+              <h3>Red Gradient Music UI + Chinese Lyrics</h3>
+              <div class="meta">ID: <code>ui_02_02</code> · Resolution: <code>5184x3456</code> · Moiré Scale: <code>large</code> · ESDNet Base: <code>7.05s (FP16)</code></div>
+            </div>
+            <span class="tag tag-good">Strong</span>
+          </div>
+          <p class="desc">Severe diagonal red/purple moiré waves across a flat gradient are completely eliminated while preserving crisp Chinese typography.</p>
+          <img class="collage" src="../assets/showcase/ui_02_02_collage.jpg" alt="Red Gradient Music UI + Chinese Lyrics" loading="lazy"/>
+          <div class="gif-wrap"><div class="subcap">Interactive Wipe Loop (Before → After)</div><img src="../assets/showcase/ui_02_02_wipe.gif" alt="Red Gradient Music UI + Chinese Lyrics wipe" loading="lazy"/></div>
+        </article>
+        
+        <article class="card">
+          <div class="card-head">
+            <div>
+              <h3>Game Journal UI (Scroll Ink Illustration)</h3>
+              <div class="meta">ID: <code>ui_03_01</code> · Resolution: <code>5184x3456</code> · Moiré Scale: <code>medium-large</code> · ESDNet Base: <code>5.52s (FP16)</code></div>
+            </div>
+            <span class="tag tag-good">Strong</span>
+          </div>
+          <p class="desc">Heavy rainbow moiré stripes over an antique scroll illustration and vertical calligraphy are cleanly removed with every fine brushstroke preserved.</p>
+          <img class="collage" src="../assets/showcase/ui_03_01_collage.jpg" alt="Game Journal UI (Scroll Ink Illustration)" loading="lazy"/>
+          
+        </article>
+        
+        <article class="card">
+          <div class="card-head">
+            <div>
+              <h3>Stylized 2D Game Cutscene Clouds</h3>
+              <div class="meta">ID: <code>game_01_01</code> · Resolution: <code>5184x3456</code> · Moiré Scale: <code>large</code> · ESDNet Base: <code>1.15s (FP16)</code></div>
+            </div>
+            <span class="tag tag-good">Strong</span>
+          </div>
+          <p class="desc">Harsh cyan/magenta aliasing bands across cream stylized clouds are wiped away without blurring delicate red ink contours.</p>
+          <img class="collage" src="../assets/showcase/game_01_01_collage.jpg" alt="Stylized 2D Game Cutscene Clouds" loading="lazy"/>
+          <div class="gif-wrap"><div class="subcap">Interactive Wipe Loop (Before → After)</div><img src="../assets/showcase/game_01_01_wipe.gif" alt="Stylized 2D Game Cutscene Clouds wipe" loading="lazy"/></div>
+        </article>
+        
+        <article class="card">
+          <div class="card-head">
+            <div>
+              <h3>Light-Mode Academic Paper (Attention Is All You Need)</h3>
+              <div class="meta">ID: <code>text_04_01</code> · Resolution: <code>3456x5184</code> · Moiré Scale: <code>fine-medium</code> · ESDNet Base: <code>2.15s (FP16)</code></div>
+            </div>
+            <span class="tag tag-good">Strong</span>
+          </div>
+          <p class="desc">Vertical green/magenta moiré waves and subpixel mesh disappear while tiny serif body text and emails remain razor-sharp.</p>
+          <img class="collage" src="../assets/showcase/text_04_01_collage.jpg" alt="Light-Mode Academic Paper (Attention Is All You Need)" loading="lazy"/>
+          <div class="gif-wrap"><div class="subcap">Interactive Wipe Loop (Before → After)</div><img src="../assets/showcase/text_04_01_wipe.gif" alt="Light-Mode Academic Paper (Attention Is All You Need) wipe" loading="lazy"/></div>
+        </article>
+        
+        <article class="card">
+          <div class="card-head">
+            <div>
+              <h3>Brick Architecture (Grid &amp; Color Aliasing)</h3>
+              <div class="meta">ID: <code>game_u01_01</code> · Resolution: <code>5184x3456</code> · Moiré Scale: <code>fine-medium</code> · ESDNet Base: <code>3.02s (FP16)</code></div>
+            </div>
+            <span class="tag tag-good">Strong</span>
+          </div>
+          <p class="desc">Dense screen subpixel grid and purple/blue color aliasing across fine masonry and window mullions are cleanly restored.</p>
+          <img class="collage" src="../assets/showcase/game_u01_01_collage.jpg" alt="Brick Architecture (Grid &amp; Color Aliasing)" loading="lazy"/>
+          
+        </article>
+        
+        <article class="card">
+          <div class="card-head">
+            <div>
+              <h3>Milky Way Night Sky — Star Over-Smoothing</h3>
+              <div class="meta">ID: <code>photo_03_02</code> · Resolution: <code>5184x3456</code> · Moiré Scale: <code>fine</code> · ESDNet Base: <code>5.29s (FP16)</code></div>
+            </div>
+            <span class="tag tag-warn">Limitation</span>
+          </div>
+          <p class="desc">Honest failure mode: baseline ESDNet removes blue color cast &amp; grid, but suppresses dense pinpoint stars (HF RMS 42.3 -&gt; 9.0). Recovered to 37.4 via our local 2D STFT spectral gate below.</p>
+          <img class="collage" src="../assets/showcase/photo_03_02_limitation_collage.jpg" alt="Milky Way Night Sky — Star Over-Smoothing" loading="lazy"/>
+          
+        </article>
+        </div>
+
+    <h2>2. Zero-Training Physics-Aware Ablations &amp; TensorRT Fidelity</h2>
+    <div class="grid">
+        <article class="card">
+          <h3>Exp A + B: FFT Scale Router (0.25x) + ISP Tone Anchor (game_u03_04)</h3>
+          <p class="desc">Baseline ESDNet fails on 11.9 px ultra-close LCD pixel dots (peak prom 3.30) and shifts color brown. FFT Nyquist-guided 0.25x scaling erases the grid (prom 1.48) in 0.050 s (~15x faster) while Tone Anchor restores native green-bronze color.</p>
+          <img class="collage" src="../assets/showcase/expAB_combined_crop.jpg" alt="Exp A + B: FFT Scale Router (0.25x) + ISP Tone Anchor (game_u03_04)" loading="lazy"/>
+        </article>
+        
+        <article class="card">
+          <h3>Exp B: ISP-Preserving Tone Anchoring (text_03_01)</h3>
+          <p class="desc">Baseline ESDNet applies smartphone auto-exposure prior and clips 91.7% of pixels to pure white (mean 126.7 -&gt; 249.0). Ultra-low-frequency tone anchoring keeps moiré removal intact with 0.00% highlight clipping.</p>
+          <img class="collage" src="../assets/showcase/expB_text_03_01_crop.jpg" alt="Exp B: ISP-Preserving Tone Anchoring (text_03_01)" loading="lazy"/>
+        </article>
+        
+        <article class="card">
+          <h3>Exp C: Local 256×256 2D STFT Spectral-Peak Gating (photo_03_02)</h3>
+          <p class="desc">Preserves ESDNet&#x27;s chrominance cleaning while gating luminance residuals via overlapping Hann-windowed 2D STFT peaks—keeping Milky Way stars sparkling (HF RMS 37.4 vs baseline 9.0) without global-FFT edge ringing.</p>
+          <img class="collage" src="../assets/showcase/expC2_stft_photo_03_02.jpg" alt="Exp C: Local 256×256 2D STFT Spectral-Peak Gating (photo_03_02)" loading="lazy"/>
+        </article>
+        
+        <article class="card">
+          <h3>Deployment Fidelity: PyTorch vs ONNX Runtime vs TensorRT FP16/BF16/INT8</h3>
+          <p class="desc">TensorRT FP16 delivers 26.4 ms (1080p), 98.3 ms (4K, 5.6x speedup), and 213.6 ms (18MP, 5.77 GB VRAM) at 72.9 dB lossless fidelity. Naive INT8 PTQ shows highlight graying (25.1 dB) and Q/DQ slowdown (60.5 ms).</p>
+          <img class="collage" src="../assets/showcase/backend_fidelity_1080p.jpg" alt="Deployment Fidelity: PyTorch vs ONNX Runtime vs TensorRT FP16/BF16/INT8" loading="lazy"/>
+        </article>
+        </div>
+
+    <h2>3. Curated Evaluation Manifest (16 Samples)</h2>
+    <table>
+      <thead><tr><th>ID</th><th>Content</th><th>Resolution</th><th>Moiré Scale</th><th>Review</th><th>ESDNet FP16</th><th>Notes</th></tr></thead>
+      <tbody><tr><td><code>text_01_01</code></td><td>text_dark</td><td><code>5184x3456</code></td><td>medium</td><td><code>good</code></td><td><code>0.9633s</code></td><td>Dark-mode PDF full-screen view; strong detail retention on white text.</td></tr><tr><td><code>text_02_01</code></td><td>text_dark</td><td><code>3456x5184</code></td><td>fine</td><td><code>good</code></td><td><code>3.3134s</code></td><td>Dark-mode PDF close-up portrait; crisp serif typography preserved.</td></tr><tr><td><code>text_03_01</code></td><td>text_light</td><td><code>5184x3456</code></td><td>fine</td><td><code>partial</code></td><td><code>2.1861s</code></td><td>Underexposed light PDF; moire removed but baseline clips 91.7% white (fixed by tone anchor).</td></tr><tr><td><code>text_04_01</code></td><td>text_light</td><td><code>3456x5184</code></td><td>fine-medium</td><td><code>good</code></td><td><code>2.1453s</code></td><td>Light-mode Attention Is All You Need paper; green/magenta waves erased cleanly.</td></tr><tr><td><code>ui_01_01</code></td><td>ui_dark</td><td><code>5184x3456</code></td><td>large</td><td><code>good</code></td><td><code>1.7885s</code></td><td>Dark music player UI with sweeping concentric rainbow ripples; lyrics stay sharp.</td></tr><tr><td><code>ui_02_01</code></td><td>ui_color</td><td><code>5184x3456</code></td><td>large</td><td><code>good</code></td><td><code>4.1232s</code></td><td>Red gradient music UI with severe diagonal color waves.</td></tr><tr><td><code>ui_02_02</code></td><td>ui_color</td><td><code>5184x3456</code></td><td>large</td><td><code>good</code></td><td><code>7.0491s</code></td><td>Red gradient music UI showcase hero; baseline slightly darkens red (fixed by tone anchor).</td></tr><tr><td><code>ui_03_01</code></td><td>ui_mixed</td><td><code>5184x3456</code></td><td>medium-large</td><td><code>good</code></td><td><code>5.5166s</code></td><td>Game journal UI with ink-wash scroll &amp; classical calligraphy; fine brushstrokes intact.</td></tr><tr><td><code>photo_01_03</code></td><td>photo_human</td><td><code>5184x3456</code></td><td>fine-medium</td><td><code>partial</code></td><td><code>6.4153s</code></td><td>Esports portrait; stripes removed with mild highlight brightening on white jersey.</td></tr><tr><td><code>photo_02_02</code></td><td>photo_human</td><td><code>5184x3456</code></td><td>medium</td><td><code>good</code></td><td><code>5.6088s</code></td><td>Esports stage lighting &amp; faces; clean moire suppression.</td></tr><tr><td><code>photo_03_02</code></td><td>photo_night</td><td><code>5184x3456</code></td><td>fine</td><td><code>over-smoothed</code></td><td><code>5.2902s</code></td><td>Honest limitation: Milky Way pinpoint stars smoothed (HF 42.3-&gt;9.0; recovered via STFT gate).</td></tr><tr><td><code>game_01_01</code></td><td>game_2d</td><td><code>5184x3456</code></td><td>large</td><td><code>good</code></td><td><code>1.1475s</code></td><td>Stylized 2D cutscene clouds; harsh cyan/magenta bands erased with crisp red contours.</td></tr><tr><td><code>game_04_02</code></td><td>game_3d</td><td><code>5184x3456</code></td><td>medium-large</td><td><code>good</code></td><td><code>1.8122s</code></td><td>Snowy boss scene with strong sky grid moire.</td></tr><tr><td><code>game_06_02</code></td><td>game_3d</td><td><code>5184x3456</code></td><td>medium</td><td><code>good</code></td><td><code>2.73s</code></td><td>Snowy background checkerboard erased while preserving character fur.</td></tr><tr><td><code>game_u01_01</code></td><td>game_arch</td><td><code>5184x3456</code></td><td>fine-medium</td><td><code>good</code></td><td><code>3.0208s</code></td><td>European brick architecture; heavy subpixel mesh &amp; color aliasing cleaned.</td></tr><tr><td><code>game_u03_04</code></td><td>game_close</td><td><code>3456x5184</code></td><td>extreme-12px</td><td><code>failed</code></td><td><code>0.924s</code></td><td>Honest failure: 11.9 px ultra-close LCD dots remain at 1.0x (fixed via FFT 0.25x scale).</td></tr></tbody>
+    </table>
+  </main>
+  <footer>Generated by <code>scripts/build_gallery.py</code> · Repository: <code>https://github.com/Abysstree/PMR</code></footer>
+</body>
+</html>

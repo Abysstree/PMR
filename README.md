@@ -1,4 +1,4 @@
-# Photo Moiré Removal (`PMR-code`)
+# Photo Moiré Removal (`PMR`)
 
 A practical, reproducible **photo demoiréing** pipeline and portfolio demo built around **UHDM / ESDNet**, extended with **cross-device 18MP DSLR evaluation**, **FP16 full-resolution batch inference**, **standardized zoom-inset / wipe-GIF visualizers**, and **zero-training physics-aware inference modules** for extreme scales, ISP color preservation, and non-periodic detail protection.
 
@@ -154,16 +154,28 @@ python deploy/benchmark_deploy.py --runs 15 --warmup 5
 python app.py --host 127.0.0.1 --port 7860
 ```
 
-Features: image upload, Baseline vs. Physics-Aware mode (`Auto Scale`, `ISP Tone Anchor`, `Local STFT Spectral Gate`), interactive before/after comparison, synchronized zoom crop inspector, and per-run latency / VRAM / FFT-period telemetry.
+Features: image upload, Baseline vs. Physics-Aware mode (`Auto Scale`, `ISP Tone Anchor`, `Local STFT Spectral Gate`), interactive before/after `ImageSlider`, synchronized 1:1 zoom crop inspector, and live latency / VRAM / FFT-period telemetry.
+
+![Local Gradio Demo](assets/showcase/gradio_demo.jpg)
+
+### Offline Static Result Gallery
+
+Open [`gallery/index.html`](gallery/index.html) directly in any browser (no server or GPU required), or regenerate it from [`samples/manifest.csv`](samples/manifest.csv):
+
+```bash
+python scripts/build_gallery.py
+```
 
 ---
 
 ## 7. Repository Layout
 
 ```text
-PMR-code/
-├── app.py                        # Local Gradio interactive comparison demo
-├── assets/showcase/              # Lightweight README collages, wipe GIFs, & validation strips
+PMR/
+├── app.py                        # Local Gradio 6 interactive comparison demo
+├── assets/showcase/              # Lightweight README collages, wipe GIFs, Gradio UI, & validation strips
+├── gallery/index.html            # Self-contained offline static HTML result gallery
+├── samples/manifest.csv          # Curated 16-sample cross-device DSLR evaluation manifest
 ├── baselines/UHDM/
 │   ├── demo_test.py              # Modernized single/batch/manifest CLI with metrics.jsonl
 │   ├── physics_ops.py            # Zero-training FFT scale router, ISP tone anchor, local STFT gate
@@ -175,7 +187,8 @@ PMR-code/
 │   ├── infer_deploy.py           # Zero-copy GPU ORT IO-Binding & TensorRT execute_async_v3 CLI
 │   └── benchmark_deploy.py       # Subprocess-isolated 7-backend latency/VRAM/PSNR benchmark
 └── scripts/
-    └── make_visuals.py           # Zoom-inset collage and delta-optimized wipe GIF generator
+    ├── make_visuals.py           # Zoom-inset collage and delta-optimized wipe GIF generator
+    └── build_gallery.py          # Offline static HTML result gallery generator
 ```
 
 ---
