@@ -1,6 +1,6 @@
 # Photo Moiré Removal (`PMR`)
 
-A practical, reproducible **photo demoiréing** pipeline and portfolio demo built around **UHDM / ESDNet**, extended with **cross-device 18MP DSLR evaluation**, **FP16 full-resolution batch inference**, **standardized zoom-inset / wipe-GIF visualizers**, and **zero-training physics-aware inference modules** for extreme scales, ISP color preservation, and non-periodic detail protection.
+A reproducible **computational imaging & deployment project** for real-world photo demoiréing built on top of **UHDM / ESDNet** (`ECCV 2022`). Rather than just running an upstream script, this project diagnoses **cross-device 18MP DSLR failure modes**, introduces **zero-training physics-aware inference modules**, ships a **5.6×–20× faster TensorRT FP16 deployment pipeline**, and provides an **interactive Gradio 6 demo & offline gallery**.
 
 | Red Gradient Music UI + Lyrics | Dark Music UI (Concentric Waves) | Light-Mode Academic Paper |
 | :---: | :---: | :---: |
@@ -9,6 +9,18 @@ A practical, reproducible **photo demoiréing** pipeline and portfolio demo buil
 | Stylized 2D Cutscene Clouds | Erlang Shen (Close-Up Portrait) | Zhu Bajie (Snowy Mountain) |
 | :---: | :---: | :---: |
 | ![Game cloud wipe](assets/showcase/game_01_01_wipe.gif) | ![Erlang Shen wipe](assets/showcase/game_02_02_wipe.gif) | ![Zhu Bajie wipe](assets/showcase/game_06_02_wipe.gif) |
+
+### What We Built Beyond Upstream ESDNet
+
+> **Transparency on scope:** The core neural backbone and pretrained weights are the unmodified official **ESDNet base** (`5.93M` params, Yu et al., ECCV 2022). All engineering, physical analysis, inference modules, and deployment optimizations below are built on top of it:
+
+- **Cross-Device 18MP DSLR Evaluation:** Self-captured and standardized **69 handheld Canon EOS 100D (`5184×3456`)** screen photos (`samples/manifest.csv`) to stress-test smartphone-trained weights out-of-domain, uncovering **3 concrete failure modes** (coarse 6–12 px LCD pixel grids, 91.7% cross-camera highlight clipping, and starry-sky high-frequency over-smoothing).
+- **Zero-Training Physics-Aware Inference (`baselines/UHDM/physics_ops.py`):**
+  - *FFT Grid Scale Router (`--auto-scale`):* Measures dominant LCD pixel pitch via 2D FFT and applies Nyquist-guided scaling to erase `6–12 px` close-up grids that break baseline ESDNet (`game_u03_04`, `game_u05_01`, `game_u06_01`) while running **~15× faster**.
+  - *ISP Tone Anchor (`--tone-anchor`):* Decouples local moiré removal from cross-camera exposure/white-balance drift, dropping document highlight clipping from **`91.7%` → `0.0%`**.
+  - *Local 2D STFT Spectral-Peak Gate (`--spectral-gate`):* Applies overlapping `256×256` Hann-windowed STFT gating on luminance residuals (`Y`) while keeping ESDNet chrominance cleaning—recovering Milky Way stars (**HF RMS `9.0` → `37.4`**) without global-FFT edge ringing.
+- **ONNX & TensorRT 10.16 Deployment (`deploy/`):** Exported dynamic-resolution ONNX (`93.4 dB` parity, pruning training-only heads) and benchmarked **7 isolated GPU backends** on RTX 5070 Ti: **TensorRT FP16** hits **37.9 fps @ 1080p**, **10.2 fps @ 4K (`5.6×` speedup)**, and **4.7 fps @ 18MP (`~20×` speedup, `64%` lower VRAM: `15.9 GB → 5.77 GB`, `72.9 dB` lossless)**—alongside an empirical diagnosis of why naive INT8 PTQ degrades both fidelity (`25.6 dB`) and latency (`3.3×` slower than FP16).
+- **Modernized Tooling & Interactive Demo:** Fixed portrait EXIF rotation and 18MP FP32 OOM (`demo_test.py` + `metrics.jsonl`), built a local **Gradio 6 interactive slider + 1:1 crop viewer** (`app.py`), delta-optimized wipe-GIF / zoom-collage tools (`scripts/make_visuals.py`), and an offline HTML gallery (`gallery/index.html`).
 
 ---
 
