@@ -2,9 +2,13 @@
 
 A practical, reproducible **photo demoiréing** pipeline and portfolio demo built around **UHDM / ESDNet**, extended with **cross-device 18MP DSLR evaluation**, **FP16 full-resolution batch inference**, **standardized zoom-inset / wipe-GIF visualizers**, and **zero-training physics-aware inference modules** for extreme scales, ISP color preservation, and non-periodic detail protection.
 
-| Red Gradient Music UI + Lyrics | Stylized 2D Game Cutscene | Light-Mode Academic Paper |
+| Red Gradient Music UI + Lyrics | Dark Music UI (Concentric Waves) | Light-Mode Academic Paper |
 | :---: | :---: | :---: |
-| ![Red UI wipe](assets/showcase/ui_02_02_wipe.gif) | ![Game cloud wipe](assets/showcase/game_01_01_wipe.gif) | ![Paper wipe](assets/showcase/text_04_01_wipe.gif) |
+| ![Red UI wipe](assets/showcase/ui_02_02_wipe.gif) | ![Dark UI wipe](assets/showcase/ui_01_01_wipe.gif) | ![Paper wipe](assets/showcase/text_04_01_wipe.gif) |
+
+| Stylized 2D Cutscene Clouds | Erlang Shen (Close-Up Portrait) | Zhu Bajie (Snowy Mountain) |
+| :---: | :---: | :---: |
+| ![Game cloud wipe](assets/showcase/game_01_01_wipe.gif) | ![Erlang Shen wipe](assets/showcase/game_02_02_wipe.gif) | ![Zhu Bajie wipe](assets/showcase/game_06_02_wipe.gif) |
 
 ---
 
@@ -36,6 +40,10 @@ Although the official `uhdm_checkpoint.pth` was trained exclusively on 4K **smar
 | Stylized 2D Clouds | Academic Paper (Light Mode) |
 | :---: | :---: |
 | ![game_01_01](assets/showcase/game_01_01_collage.jpg) | ![text_04_01](assets/showcase/text_04_01_collage.jpg) |
+
+| Destined One — Snowy Temple (`FFT Auto-Scale 0.33x`) | Destined One & Kang-Jin Loong (`FFT Auto-Scale 0.46x`) |
+| :---: | :---: |
+| ![game_u05_01](assets/showcase/game_u05_01_collage.jpg) | ![game_u06_01](assets/showcase/game_u06_01_collage.jpg) |
 
 | Brick Architecture (Grid & Color Aliasing) | Honest Limitation: Milky Way Star Smoothing |
 | :---: | :---: |
