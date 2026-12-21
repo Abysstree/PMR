@@ -56,7 +56,7 @@
         <div class="topbar-right">
           <button class="chrome-pill" id="btnThemeToggle" type="button" title="切换界面主题">
             <span class="theme-swatch-mini" id="themeSwatchMini"></span>
-            <span id="themeNameMini">黑胶流光</span>
+            <span id="themeNameMini">暮夜流光</span>
           </button>
 
           <span class="chrome-sep" aria-hidden="true"></span>
@@ -89,15 +89,15 @@
           <button class="theme-option active" data-theme="vinyl" type="button">
             <span class="theme-orb orb-vinyl"></span>
             <span class="theme-meta">
-              <strong>黑胶流光</strong>
+              <strong>暮夜流光</strong>
               <small>深暖丝绒 · 沉浸光晕</small>
             </span>
           </button>
           <button class="theme-option" data-theme="porcelain" type="button">
             <span class="theme-orb orb-porcelain"></span>
             <span class="theme-meta">
-              <strong>晨雾宣白</strong>
-              <small>柔光浅灰 · 澄澈通透</small>
+              <strong>雾灰素雅</strong>
+              <small>低眩光哑灰 · 护眼柔和</small>
             </span>
           </button>
           <button class="theme-option" data-theme="fjord" type="button">
@@ -121,44 +121,78 @@
       <main class="main-stage" id="mainStage">
         <!-- Empty State: Asymmetric Editorial Hero (Zero AI Card Box) -->
         <section class="hero-stage" id="heroStage">
-          <div class="hero-visual" id="heroVisual" title="点击或拖入文件">
-            <div class="optical-disc">
-              <svg class="disc-svg" viewBox="0 0 320 320" fill="none">
-                <defs>
-                  <radialGradient id="discBody" cx="35%" cy="30%" r="72%">
-                    <stop offset="0%" stop-color="rgba(255,255,255,0.12)"/>
-                    <stop offset="48%" stop-color="rgba(255,255,255,0.03)"/>
-                    <stop offset="100%" stop-color="rgba(0,0,0,0.38)"/>
-                  </radialGradient>
-                  <radialGradient id="coreGlow" cx="42%" cy="36%" r="65%">
-                    <stop offset="0%" stop-color="var(--disc-core-a)"/>
-                    <stop offset="100%" stop-color="var(--disc-core-b)"/>
-                  </radialGradient>
-                  <linearGradient id="rimShine" x1="0" y1="0" x2="320" y2="320" gradientUnits="userSpaceOnUse">
-                    <stop offset="0%" stop-color="rgba(255,255,255,0.34)"/>
-                    <stop offset="45%" stop-color="rgba(255,255,255,0.05)"/>
-                    <stop offset="100%" stop-color="rgba(255,255,255,0.18)"/>
-                  </linearGradient>
-                </defs>
-                <!-- Outer sculpted disc ring + spinning moiré grooves -->
-                <g class="disc-spin">
-                  <circle cx="160" cy="160" r="146" fill="url(#discBody)" stroke="url(#rimShine)" stroke-width="1.2"/>
-                  <!-- Fine moiré interference grooves dissolving inward -->
-                  <circle cx="160" cy="160" r="134" stroke="var(--disc-groove)" stroke-width="0.7" stroke-dasharray="3 3" opacity="0.65"/>
-                  <circle cx="160" cy="160" r="124" stroke="var(--disc-groove)" stroke-width="0.7" opacity="0.5"/>
-                  <circle cx="160" cy="160" r="114" stroke="var(--disc-groove)" stroke-width="0.65" stroke-dasharray="6 2.5" opacity="0.45"/>
-                  <circle cx="160" cy="160" r="104" stroke="var(--disc-groove)" stroke-width="0.6" opacity="0.35"/>
-                  <circle cx="160" cy="160" r="94" stroke="var(--disc-groove)" stroke-width="0.6" opacity="0.28"/>
-                  <!-- Subtle specular light arcs -->
-                  <path d="M62 94 A118 118 0 0 1 226 62" stroke="rgba(255,255,255,0.2)" stroke-width="1.2" stroke-linecap="round"/>
-                  <path d="M258 226 A118 118 0 0 1 94 258" stroke="rgba(255,255,255,0.1)" stroke-width="1" stroke-linecap="round"/>
-                </g>
-                <!-- Stationary crystal-clear optical lens core -->
-                <circle cx="160" cy="160" r="68" fill="url(#coreGlow)" stroke="rgba(255,255,255,0.22)" stroke-width="1.1"/>
-                <circle cx="160" cy="160" r="46" stroke="rgba(255,255,255,0.14)" stroke-width="0.8"/>
-                <!-- Stationary center play chevron -->
-                <path d="M154 148L173 160L154 172V148Z" fill="var(--text-primary)" opacity="0.88"/>
-              </svg>
+          <div class="hero-visual" id="heroVisual" title="点击或拖入视频与照片">
+            <div class="optical-frame">
+              <div class="optical-screen">
+                <!-- Clean restored layer (full right side) -->
+                <div class="opt-layer opt-clean">
+                  <svg viewBox="0 0 420 262" preserveAspectRatio="xMidYMid slice" fill="none">
+                    <defs>
+                      <linearGradient id="optSky" x1="0" y1="0" x2="420" y2="262" gradientUnits="userSpaceOnUse">
+                        <stop offset="0%" stop-color="var(--art-a)"/>
+                        <stop offset="52%" stop-color="var(--art-b)"/>
+                        <stop offset="100%" stop-color="var(--art-c)"/>
+                      </linearGradient>
+                      <radialGradient id="optSun" cx="68%" cy="32%" r="48%">
+                        <stop offset="0%" stop-color="var(--art-glow)"/>
+                        <stop offset="100%" stop-color="transparent"/>
+                      </radialGradient>
+                      <linearGradient id="optRidge1" x1="0" y1="145" x2="0" y2="262" gradientUnits="userSpaceOnUse">
+                        <stop offset="0%" stop-color="var(--art-ridge-1)"/>
+                        <stop offset="100%" stop-color="var(--art-ridge-2)"/>
+                      </linearGradient>
+                    </defs>
+                    <rect width="420" height="262" fill="url(#optSky)"/>
+                    <rect width="420" height="262" fill="url(#optSun)"/>
+                    <!-- Minimalist architectural horizon & luminous light plane -->
+                    <circle cx="290" cy="84" r="34" fill="var(--art-orb)" opacity="0.82"/>
+                    <path d="M0 176 C84 146, 152 192, 238 158 C308 130, 366 154, 420 140 L420 262 L0 262 Z" fill="url(#optRidge1)"/>
+                    <path d="M0 206 C105 186, 195 216, 304 190 C356 178, 392 186, 420 182 L420 262 L0 262 Z" fill="var(--art-ridge-3)"/>
+                    <!-- Crisp HUD / optical focus reticle accents -->
+                    <path d="M22 30 V22 H30 M398 30 V22 H390 M22 232 V240 H30 M398 232 V240 H390" stroke="rgba(255,255,255,0.28)" stroke-width="1.2" stroke-linecap="round"/>
+                  </svg>
+                </div>
+
+                <!-- Moiré interference layer (left side of drifting optical beam) -->
+                <div class="opt-layer opt-moire">
+                  <svg viewBox="0 0 420 262" preserveAspectRatio="xMidYMid slice" fill="none">
+                    <defs>
+                      <pattern id="moireGridA" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(14)">
+                        <line x1="0" y1="0" x2="0" y2="6" stroke="rgba(255,140,120,0.22)" stroke-width="1.2"/>
+                      </pattern>
+                      <pattern id="moireGridB" width="7.2" height="7.2" patternUnits="userSpaceOnUse" patternTransform="rotate(-11)">
+                        <line x1="0" y1="0" x2="0" y2="7.2" stroke="rgba(110,195,255,0.22)" stroke-width="1.2"/>
+                      </pattern>
+                      <linearGradient id="moireWaves" x1="0" y1="0" x2="420" y2="180" gradientUnits="userSpaceOnUse">
+                        <stop offset="0%" stop-color="rgba(255,120,150,0.16)"/>
+                        <stop offset="25%" stop-color="rgba(110,210,255,0.14)"/>
+                        <stop offset="50%" stop-color="rgba(255,195,120,0.15)"/>
+                        <stop offset="75%" stop-color="rgba(165,130,255,0.16)"/>
+                        <stop offset="100%" stop-color="rgba(110,210,255,0.12)"/>
+                      </linearGradient>
+                    </defs>
+                    <!-- Hazy milky glare lift + beat interference patterns -->
+                    <rect width="420" height="262" fill="rgba(220,226,238,0.10)"/>
+                    <rect width="420" height="262" fill="url(#moireWaves)"/>
+                    <rect width="420" height="262" fill="url(#moireGridA)"/>
+                    <rect width="420" height="262" fill="url(#moireGridB)"/>
+                    <!-- Subtle curved beat contours -->
+                    <path d="M-20 40 Q110 85 240 20 T440 70" stroke="rgba(255,160,180,0.22)" stroke-width="9" fill="none"/>
+                    <path d="M-20 110 Q130 155 250 95 T440 140" stroke="rgba(120,210,255,0.18)" stroke-width="11" fill="none"/>
+                    <path d="M-20 185 Q120 220 245 170 T440 205" stroke="rgba(255,190,140,0.16)" stroke-width="9" fill="none"/>
+                  </svg>
+                </div>
+
+                <!-- Gliding optical clarity scan beam -->
+                <div class="opt-scan-beam"></div>
+
+                <!-- Whisper micro-labels inside glass frame -->
+                <div class="opt-caption">
+                  <span>屏摄干涉</span>
+                  <span>光学净化</span>
+                </div>
+              </div>
+              <div class="optical-reflection" aria-hidden="true"></div>
             </div>
           </div>
 
@@ -315,7 +349,7 @@
       <!-- On-Demand Floating Frosted Glass Tuning Popover (Zero permanent sidebar wall!) -->
       <aside class="popover tuning-popover hidden" id="tuningPopover">
         <div class="tuning-header">
-          <span class="popover-title">画质调音台</span>
+          <span class="popover-title">画质微调</span>
           <div class="seg-mini" id="crfSeg" title="视频导出码率质量">
             <button class="seg-mini-btn active" data-crf="18" type="button">高清</button>
             <button class="seg-mini-btn" data-crf="21" type="button">均衡</button>

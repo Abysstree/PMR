@@ -1,8 +1,8 @@
 /* PMR Studio v0.2 Frontend Controller */
 
 const THEME_LABELS = {
-  vinyl: "黑胶流光",
-  porcelain: "晨雾宣白",
+  vinyl: "暮夜流光",
+  porcelain: "雾灰素雅",
   fjord: "暮海蓝调",
   acrylic: "冰透毛玻璃",
 };
