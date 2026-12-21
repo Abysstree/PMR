@@ -76,17 +76,25 @@ Manual inspection of all 69 DSLR outputs revealed **three recurring out-of-domai
 
 ---
 
-## 5. Performance Benchmark (RTX 5070 Ti 16 GB, PyTorch `2.11.0+cu128`)
+## 5. Inference & Deployment Benchmark (RTX 5070 Ti 16 GB, CUDA 12.8)
 
-| Setting | Resolution | Latency (Median / p90) | Peak Allocated VRAM | Notes |
-| :--- | :---: | :---: | :---: | :--- |
-| ESDNet Base (`fp32`) | `1920×1088` (1080p) | `133.0 ms` / `134.9 ms` (`7.5 fps`) | `1.63 GB` | 3× warm-up, 10× CUDA-synced forward passes |
-| ESDNet Base (`fp16`) | `1920×1088` (1080p) | **`79.8 ms`** / `80.5 ms` (`12.5 fps`) | **`1.24 GB`** | 1.67× faster than FP32 |
-| ESDNet Base (`fp32`) | `3840×2176` (4K) | `557.0 ms` / `561.3 ms` (`1.8 fps`) | `6.47 GB` | Full-frame 4K native inference |
-| ESDNet Base (`fp16`) | `3840×2176` (4K) | **`354.5 ms`** / `359.1 ms` (`2.8 fps`) | **`4.88 GB`** | 1.57× faster, 25% lower VRAM |
-| ESDNet Base (`fp32`) | `5184×3456` (18 MP) | `13.30 s` | `14.24 GB` (reserved `21.36 GB`) | Spills into shared system memory on 16 GB GPU |
-| ESDNet Base (`fp16`) | `5184×3456` (18 MP) | **`0.78 s`** (single) / **`2.29 s`** batch median (p90 `5.94 s`) | **`10.64 GB`** | Lossless vs FP32 (**PSNR 78.22 dB**, MAE `0.000087`) |
-| ESDNet Base (`fp16` + `--auto-scale`, `0.25x`) | `3456×5184` → `864×1296` | **`0.050 s`** | `< 1.0 GB` | Triggered automatically on coarse LCD grid (`11.9 px`) |
+Measured in isolated subprocesses (5× warm-up, 15× CUDA-synchronized runs at 1080p/4K; 2× warm-up, 5× runs at 18MP; PyTorch `2.11.0+cu128`, ONNX Runtime `1.24.4`, TensorRT `10.16.1.11`):
+
+| Backend | Size | 1080p (`1920×1088`) | 4K (`3840×2176`) | 18MP (`5184×3456`) | Peak GPU Mem (4K / 18MP) | 4K Fidelity vs PT FP32 |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| PyTorch FP32 | `22.79 MB` | `133.2 ms` (`7.5 fps`) | `550.4 ms` (`1.8 fps`) | OOM (`>16 GB`) | `11.07 GB` / — | Reference |
+| PyTorch FP16 | `22.79 MB` | `78.9 ms` (`12.7 fps`) | `326.8 ms` (`3.1 fps`) | `4246 ms` (`0.2 fps`, sysmem spill) | `8.58 GB` / `15.89 GB` | `78.19 dB` |
+| ONNX Runtime CUDA (FP32) | `22.79 MB` | `146.3 ms` (`6.8 fps`) | `1035.2 ms` (`1.0 fps`, spill) | OOM (`>16 GB`) | `15.89 GB` / — | `94.43 dB` |
+| TensorRT FP32 | `25.99 MB` | `55.6 ms` (`18.0 fps`) | `206.1 ms` (`4.8 fps`) | — *(4K profile)* | `5.19 GB` / — | `93.60 dB` |
+| **TensorRT FP16** | **`15.70 MB`** | **`26.4 ms` (`37.9 fps`, 5.0×)** | **`98.3 ms` (`10.2 fps`, 5.6×)** | **`213.6 ms` (`4.7 fps`, ~20×)** | **`5.45 GB` / `5.77 GB`** | **`72.94 dB` (lossless)** |
+| **TensorRT BF16** | `15.78 MB` | `28.5 ms` (`35.1 fps`, 4.7×) | **`93.8 ms` (`10.7 fps`, 5.9×)** | **`203.9 ms` (`4.9 fps`, ~21×)** | `5.58 GB` / `5.90 GB` | `56.91 dB` (lossless) |
+| TensorRT INT8 (PTQ, 24 real imgs) | `19.86 MB` | `60.5 ms` (`16.5 fps`) | `327.0 ms` (`3.1 fps`) | `750.6 ms` (`1.3 fps`) | `6.69 GB` / `7.01 GB` | `25.59 dB` *(degraded)* |
+
+![Backend Fidelity Strip](assets/showcase/backend_fidelity_1080p.jpg)
+
+**Deployment Engineering Takeaways:**
+- **TensorRT FP16 is Pareto-optimal:** achieves **real-time 1080p (`37.9 fps`)**, **10.2 fps at 4K (`5.6×` over PyTorch FP32 / `3.3×` over PyTorch FP16)**, and **4.7 fps at native 18MP** while cutting 18MP GPU memory by **64%** (`15.89 GB -> 5.77 GB`) and shrinking the artifact from `22.79 MB` to **`15.70 MB`** with visually lossless **`72.94 dB`** fidelity.
+- **Why naive INT8 PTQ underperforms FP16 on ESDNet:** (1) dense residual/skip activations and sigmoid channel attention lose dynamic range under post-training quantization (`25.59 dB`, visible highlight graying on white borders above), and (2) non-INT8 ops (`Resize`, `DepthToSpace`, `GlobalAveragePool`, `Sigmoid`) force hundreds of Q/DQ reformat nodes, making naive PTQ `3.3×` slower than pure FP16. True INT8 gains for pixel restoration require QAT or selective Q/DQ placement on heavy dilated conv blocks only.
 
 ---
 
@@ -124,6 +132,22 @@ python demo_test.py   --input /path/to/image.jpg   --output ../../outputs/physic
 python scripts/make_visuals.py   --before /path/to/input.jpg   --after outputs/run_demo/input_demoire.png   --collage-out outputs/run_demo/input_collage.png   --gif-out outputs/run_demo/input_wipe.gif   --roi auto
 ```
 
+### ONNX Export & TensorRT Deployment
+
+```bash
+# 1. Export dynamic-shape ONNX (prunes training-only decoder heads & verifies ORT parity)
+python deploy/export_onnx.py --output outputs/deploy/esdnet_base.onnx
+
+# 2. Build dynamic TensorRT engine (fp16 recommended; also supports bf16 / fp32 / calibrated int8)
+python deploy/build_trt.py --onnx outputs/deploy/esdnet_base.onnx --precision fp16 --output outputs/deploy/esdnet_fp16.engine
+
+# 3. Run deployed TensorRT or ONNX Runtime inference on real images
+python deploy/infer_deploy.py --backend trt --model outputs/deploy/esdnet_fp16.engine --input /path/to/photo.jpg --output outputs/deploy/out
+
+# 4. Reproduce the 7-backend isolated benchmark & fidelity strip
+python deploy/benchmark_deploy.py --runs 15 --warmup 5
+```
+
 ### Launch Local Gradio Demo
 
 ```bash
@@ -145,6 +169,11 @@ PMR-code/
 │   ├── physics_ops.py            # Zero-training FFT scale router, ISP tone anchor, local STFT gate
 │   ├── model/                    # Preserved upstream ESDNet architecture
 │   └── UPSTREAM.md               # Upstream commit provenance & license notes
+├── deploy/
+│   ├── export_onnx.py            # Dynamic-shape ONNX exporter + ORT CUDA parity verifier
+│   ├── build_trt.py              # TensorRT 10.x builder (FP32 / FP16 / BF16 / real-photo INT8 PTQ)
+│   ├── infer_deploy.py           # Zero-copy GPU ORT IO-Binding & TensorRT execute_async_v3 CLI
+│   └── benchmark_deploy.py       # Subprocess-isolated 7-backend latency/VRAM/PSNR benchmark
 └── scripts/
     └── make_visuals.py           # Zoom-inset collage and delta-optimized wipe GIF generator
 ```

@@ -27,6 +27,9 @@ uhdm_data/
 *.pth
 *.pt
 *.onnx
+*.engine
+*.plan
+*.cache
 
 # System files
 .DS_Store
