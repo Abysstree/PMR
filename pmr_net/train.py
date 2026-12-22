@@ -242,6 +242,15 @@ def parse_args():
     p.add_argument("--p-cutmix", type=float, default=0.12)
     p.add_argument("--p-compress", type=float, default=0.35)
     p.add_argument("--p-photo", type=float, default=0.50)
+    p.add_argument("--scale-min", type=float, default=0.60)
+    p.add_argument("--scale-max", type=float, default=1.20)
+
+    # Loss weights
+    p.add_argument("--w-charb", type=float, default=1.0)
+    p.add_argument("--w-haar", type=float, default=0.20)
+    p.add_argument("--w-vgg", type=float, default=0.12)
+    p.add_argument("--w-gate", type=float, default=0.25)
+    p.add_argument("--w-identity", type=float, default=1.5)
 
     # Optimization
     p.add_argument("--epochs", type=int, default=25)
@@ -299,6 +308,7 @@ def main():
             p_cutmix=args.p_cutmix,
             p_compress=args.p_compress,
             p_photo=args.p_photo,
+            scale_range=(args.scale_min, args.scale_max),
         )
         val_ds = (
             DemoireTrainDataset(val_pairs, mode="val", val_max_edge=args.val_max_edge)
@@ -340,7 +350,14 @@ def main():
     backbone_mult = args.backbone_lr_mult if args.warm_start is not None else 1.0
     optimizer = build_optimizer(model, lr=args.lr, backbone_lr_mult=backbone_mult, weight_decay=args.weight_decay)
     scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=max(1, args.epochs), eta_min=1e-6)
-    criterion = SGPMRLoss(use_vgg=(not args.no_vgg)).to(device)
+    criterion = SGPMRLoss(
+        w_charb=args.w_charb,
+        w_haar=args.w_haar,
+        w_vgg=args.w_vgg,
+        w_gate=args.w_gate,
+        w_identity=args.w_identity,
+        use_vgg=(not args.no_vgg),
+    ).to(device)
 
     start_epoch = 1
     global_step = 0
