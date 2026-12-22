@@ -312,6 +312,7 @@ def main():
         shuffle=True,
         num_workers=args.workers,
         pin_memory=(device.type == "cuda"),
+        persistent_workers=(args.workers > 0),
         drop_last=True,
     )
     val_loader = (
