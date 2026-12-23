@@ -27,7 +27,7 @@ sys.path.insert(0, str(REPO_ROOT))
 sys.path.insert(0, str(REPO_ROOT / "baselines" / "UHDM"))
 
 from demo_test import build_model as build_esdnet, load_checkpoint as load_esdnet  # noqa: E402
-from pmr_net.data import discover_uhdm_pairs, simulate_yuv420_dct_degradation  # noqa: E402
+from pmr_net.data import align_gt_illumination, discover_fhdmi_pairs, discover_uhdm_pairs, simulate_yuv420_dct_degradation  # noqa: E402
 from pmr_net.model import build_sg_pmrnet  # noqa: E402
 from pmr_net.train import compute_psnr, compute_ssim_fast, pad_to_32, unpad  # noqa: E402
 
@@ -52,20 +52,28 @@ def main():
     p.add_argument("--arch", choices=["esdnet", "sg_pmrnet"], required=True)
     p.add_argument("--ckpt", type=Path, required=True)
     p.add_argument("--test-dir", type=Path, default=Path("/home/abyss/datasets/uhdm_data/extracted/test/test"))
-    p.add_argument("--max-images", type=int, default=100, help="0 = all 500 images")
+    p.add_argument("--dataset-type", choices=["uhdm", "fhdmi"], default="uhdm")
+    p.add_argument("--fhdmi-val-count", type=int, default=200)
+    p.add_argument("--max-images", type=int, default=100, help="0 = all images")
     p.add_argument("--max-edge", type=int, default=1920, help="0 = native 4K")
     p.add_argument("--out-json", type=Path, default=None)
     p.add_argument("--no-local-csaf", action="store_true")
+    p.add_argument("--hybrid-csaf", action="store_true")
     p.add_argument("--no-gated-residual", action="store_true")
     p.add_argument("--no-ycbcr-haar", action="store_true")
+    p.add_argument("--zero-dc-haar", action="store_true")
+    p.add_argument("--align-illum", action="store_true", help="Evaluate against illumination-aligned GT (pure demoiréing fidelity).")
     args = p.parse_args()
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    pairs = discover_uhdm_pairs(args.test_dir)
+    if args.dataset_type == "fhdmi":
+        pairs = discover_fhdmi_pairs(args.test_dir, split="val", val_count=args.fhdmi_val_count)
+    else:
+        pairs = discover_uhdm_pairs(args.test_dir)
     if args.max_images > 0:
         pairs = pairs[: args.max_images]
     if not pairs:
-        raise FileNotFoundError(f"No UHDM pairs in {args.test_dir}")
+        raise FileNotFoundError(f"No {args.dataset_type} pairs in {args.test_dir}")
 
     if args.arch == "esdnet":
         model = build_esdnet("base").to(device).eval()
@@ -73,9 +81,11 @@ def main():
     else:
         model = build_sg_pmrnet(
             "base",
-            use_local_csaf=not args.no_local_csaf,
+            use_local_csaf=(not args.no_local_csaf) or args.hybrid_csaf,
+            hybrid_csaf=args.hybrid_csaf,
             use_gated_residual=not args.no_gated_residual,
             use_ycbcr_haar=not args.no_ycbcr_haar,
+            zero_dc_haar=args.zero_dc_haar,
             device=device,
         ).eval()
         ck = torch.load(str(args.ckpt), map_location=device, weights_only=False)
@@ -114,6 +124,8 @@ def main():
     for mp, gp in tqdm(pairs, desc=f"Bench {args.arch}"):
         in_u8 = _read_u8(mp, args.max_edge)
         gt_u8 = _read_u8(gp, args.max_edge)
+        if args.align_illum:
+            gt_u8 = align_gt_illumination(in_u8, gt_u8)
         comp_u8 = simulate_yuv420_dct_degradation(in_u8, rng)
 
         x_in = _to_t(in_u8, device)

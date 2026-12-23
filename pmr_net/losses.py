@@ -79,7 +79,10 @@ class SGPMRLoss(nn.Module):
         w_vgg: float = 0.12,
         w_gate: float = 0.25,
         w_identity: float = 1.5,
+        w_illum: float = 0.0,
         use_vgg: bool = True,
+        vgg_layers: tuple[int, ...] = (3, 8, 15),
+        multi_scale_vgg: bool = False,
     ):
         super().__init__()
         self.w_charb = w_charb
@@ -87,8 +90,10 @@ class SGPMRLoss(nn.Module):
         self.w_vgg = w_vgg
         self.w_gate = w_gate
         self.w_identity = w_identity
+        self.w_illum = w_illum
+        self.multi_scale_vgg = multi_scale_vgg
         self.haar_loss = HaarLumaHighFreqLoss()
-        self.vgg_loss = NativeVGGPerceptualLoss() if (use_vgg and w_vgg > 0) else None
+        self.vgg_loss = NativeVGGPerceptualLoss(layer_indices=vgg_layers) if (use_vgg and w_vgg > 0) else None
 
     @staticmethod
     def _build_soft_gate_target(
@@ -132,7 +137,12 @@ class SGPMRLoss(nn.Module):
             + 0.25 * charbonnier_loss(out_3, gt_3)
         )
         l_haar = self.haar_loss(out_1, gt_img)
-        l_vgg = self.vgg_loss(out_1, gt_img) if self.vgg_loss is not None else out_1.new_zeros(())
+        if self.vgg_loss is not None:
+            l_vgg = self.vgg_loss(out_1, gt_img)
+            if self.multi_scale_vgg:
+                l_vgg = l_vgg + 0.50 * self.vgg_loss(out_2, gt_2) + 0.25 * self.vgg_loss(out_3, gt_3)
+        else:
+            l_vgg = out_1.new_zeros(())
 
         # Spatial gate supervision + strict clean-image identity preservation
         soft_gate = self._build_soft_gate_target(in_img, gt_img, gate_mask, is_clean)
@@ -144,12 +154,20 @@ class SGPMRLoss(nn.Module):
         l_id = ((out_1 - gt_img).abs() * clean_mask).mean(dim=(1, 2, 3)).sum() / clean_count
         l_clean_gate = (gate * clean_mask).mean(dim=(1, 2, 3)).sum() / clean_count
 
+        # Ultra-low-frequency coarse illumination consistency (~128px blocks): forbids local text halos!
+        if self.w_illum > 0.0:
+            k = max(32, min(out_1.shape[-2], out_1.shape[-1]) // 6)
+            l_illum = F.l1_loss(F.avg_pool2d(out_1, k, stride=k), F.avg_pool2d(gt_img, k, stride=k))
+        else:
+            l_illum = out_1.new_zeros(())
+
         total = (
             self.w_charb * l_rec
             + self.w_haar * l_haar
             + self.w_vgg * l_vgg
             + self.w_gate * (l_gate + l_clean_gate)
             + self.w_identity * l_id
+            + self.w_illum * l_illum
         )
         stats = {
             "total": float(total.detach().item()),
@@ -158,5 +176,6 @@ class SGPMRLoss(nn.Module):
             "vgg": float(l_vgg.detach().item()),
             "gate": float(l_gate.detach().item()),
             "id": float(l_id.detach().item()),
+            "illum": float(l_illum.detach().item()),
         }
         return total, stats

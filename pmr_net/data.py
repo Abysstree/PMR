@@ -44,7 +44,11 @@ def discover_uhdm_pairs(root: Path) -> list[tuple[Path, Path]]:
     return pairs
 
 
-def discover_fhdmi_pairs(root: Path) -> list[tuple[Path, Path]]:
+def discover_fhdmi_pairs(
+    root: Optional[Path],
+    split: str = "all",
+    val_count: int = 200,
+) -> list[tuple[Path, Path]]:
     pairs: list[tuple[Path, Path]] = []
     if not root or not root.exists():
         return pairs
@@ -63,7 +67,52 @@ def discover_fhdmi_pairs(root: Path) -> list[tuple[Path, Path]]:
         src_p = src_dir / src_name
         if src_p.is_file():
             pairs.append((src_p, gt_p))
+    if val_count > 0 and len(pairs) > val_count * 2:
+        if split == "train":
+            return pairs[:-val_count]
+        if split == "val":
+            return pairs[-val_count:]
     return pairs
+
+
+def align_gt_illumination(in_u8: np.ndarray, gt_u8: np.ndarray) -> np.ndarray:
+    """Physically align digital GT exposure, WB, and smooth optical vignetting to camera input space.
+
+    Uses closed-form per-channel affine OLS (a_c * gt + b_c) estimated on heavily blurred
+    128x96 thumbnails (invariant to all moiré frequencies) plus an ultra-coarse 3x3 smooth
+    optical vignette residual clamped to [-0.12, +0.12]. Preserves 100% GT sharpness & zero moiré.
+    """
+    h, w = gt_u8.shape[:2]
+    in_f = in_u8.astype(np.float32) / 255.0
+    gt_f = gt_u8.astype(np.float32) / 255.0
+
+    in_s = cv2.GaussianBlur(cv2.resize(in_f, (128, 96), interpolation=cv2.INTER_AREA), (0, 0), 3.0)
+    gt_s = cv2.GaussianBlur(cv2.resize(gt_f, (128, 96), interpolation=cv2.INTER_AREA), (0, 0), 3.0)
+
+    a = np.ones((1, 1, 3), dtype=np.float32)
+    b = np.zeros((1, 1, 3), dtype=np.float32)
+    for c in range(3):
+        xc = in_s[:, :, c]
+        gc = gt_s[:, :, c]
+        mx, mg = float(xc.mean()), float(gc.mean())
+        vg = float(((gc - mg) ** 2).mean())
+        if vg < 2e-3:
+            ac = float(np.clip((mx + 0.05) / (mg + 0.05), 0.50, 1.45))
+            bc = float(np.clip(mx - ac * mg, -0.20, 0.20))
+        else:
+            cov = float(((gc - mg) * (xc - mx)).mean())
+            ac = float(np.clip(cov / (vg + 1e-3), 0.45, 1.45))
+            bc = float(np.clip(mx - ac * mg, -0.22, 0.25))
+        a[0, 0, c] = ac
+        b[0, 0, c] = bc
+
+    aligned = gt_f * a + b
+    # Ultra-coarse 3x3 smooth optical vignette field (only 9 spatial knots -> zero moiré leakage)
+    res_s = in_s - (gt_s * a + b)
+    vig_3 = np.clip(cv2.resize(res_s, (3, 3), interpolation=cv2.INTER_AREA), -0.12, 0.12)
+    vig_full = cv2.resize(vig_3, (w, h), interpolation=cv2.INTER_CUBIC)
+    aligned = np.clip(aligned + vig_full, 0.0, 1.0)
+    return (aligned * 255.0 + 0.5).astype(np.uint8)
 
 
 def simulate_yuv420_dct_degradation(img_u8: np.ndarray, rng: random.Random) -> np.ndarray:
@@ -97,10 +146,10 @@ def apply_paired_photometric_jitter(
 
     Forces the network to decouple physical moiré removal from smartphone ISP auto-exposure.
     """
-    gain = rng.uniform(0.72, 1.28)
-    gamma = rng.uniform(0.84, 1.20)
+    gain = rng.uniform(0.80, 1.20)
+    gamma = rng.uniform(0.88, 1.14)
     wb = np.array(
-        [rng.uniform(0.90, 1.10), rng.uniform(0.94, 1.06), rng.uniform(0.90, 1.10)],
+        [rng.uniform(0.93, 1.07), rng.uniform(0.96, 1.04), rng.uniform(0.93, 1.07)],
         dtype=np.float32,
     ).reshape(1, 1, 3)
 
@@ -123,8 +172,13 @@ class DemoireTrainDataset(Dataset):
         p_photo: float = 0.50,
         scale_range: tuple[float, float] = (0.60, 1.20),
         val_max_edge: int = 0,
+        aux_pairs: Optional[list[tuple[Path, Path]]] = None,
+        aux_per_epoch: int = 0,
+        align_illum: bool = False,
     ):
         self.pairs = pairs
+        self.aux_pairs = aux_pairs or []
+        self.aux_per_epoch = aux_per_epoch if (self.aux_pairs and aux_per_epoch > 0) else len(self.aux_pairs)
         self.crop_size = crop_size
         self.mode = mode
         self.p_clean = p_clean
@@ -133,8 +187,11 @@ class DemoireTrainDataset(Dataset):
         self.p_photo = p_photo
         self.scale_range = scale_range
         self.val_max_edge = val_max_edge
+        self.align_illum = align_illum
 
     def __len__(self) -> int:
+        if self.mode == "train" and self.aux_pairs:
+            return len(self.pairs) + self.aux_per_epoch
         return len(self.pairs)
 
     @staticmethod
@@ -163,10 +220,17 @@ class DemoireTrainDataset(Dataset):
         return in_c, gt_c
 
     def __getitem__(self, idx: int) -> dict:
-        moire_p, gt_p = self.pairs[idx]
+        if self.mode == "train" and self.aux_pairs and idx >= len(self.pairs):
+            moire_p, gt_p = random.choice(self.aux_pairs)
+        else:
+            moire_p, gt_p = self.pairs[idx]
         if self.mode != "train":
             in_u8 = self._read_rgb(moire_p)
             gt_u8 = self._read_rgb(gt_p)
+            if in_u8.shape[:2] != gt_u8.shape[:2]:
+                in_u8 = cv2.resize(in_u8, (gt_u8.shape[1], gt_u8.shape[0]), interpolation=cv2.INTER_LINEAR)
+            if self.align_illum:
+                gt_u8 = align_gt_illumination(in_u8, gt_u8)
             if self.val_max_edge > 0 and max(in_u8.shape[:2]) > self.val_max_edge:
                 h, w = in_u8.shape[:2]
                 s = self.val_max_edge / max(h, w)
@@ -186,6 +250,8 @@ class DemoireTrainDataset(Dataset):
         gt_u8 = self._read_rgb(gt_p)
         if in_u8.shape[:2] != gt_u8.shape[:2]:
             in_u8 = cv2.resize(in_u8, (gt_u8.shape[1], gt_u8.shape[0]), interpolation=cv2.INTER_LINEAR)
+        if self.align_illum:
+            gt_u8 = align_gt_illumination(in_u8, gt_u8)
 
         in_c, gt_c = self._random_multiscale_crop(in_u8, gt_u8, rng)
 

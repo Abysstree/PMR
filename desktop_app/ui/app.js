@@ -15,15 +15,20 @@ const state = {
   zoom100: false,
   config: {
     preset: "screen_hd",
-    scale: 0.75,
-    tone_anchor: 0.55,
-    temporal_ema: 0.25,
-    chroma_clean: 0.80,
+    model_mode: "v3_vivid",
+    scale: 1.0,
+    tone_anchor: 0.25,
+    temporal_ema: 0.22,
+    chroma_clean: 0.35,
     finish_enabled: true,
-    dehaze: 0.65,
-    sharpness: 0.70,
-    micro_contrast: 0.16,
-    vibrance: 0.20,
+    look_filter: "none",
+    exposure: 0.0,
+    contrast: 0.0,
+    warmth: 0.0,
+    dehaze: 0.45,
+    sharpness: 0.45,
+    micro_contrast: 0.12,
+    vibrance: 0.15,
     crf: 18,
     export_compare: true,
     rectify_corners: null,
@@ -115,10 +120,15 @@ function syncControlsFromConfig() {
     btn.classList.toggle("active", btn.dataset.preset === c.preset);
   });
 
+  document.querySelectorAll("#modelSeg .seg-mini-btn").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.model === c.model_mode);
+  });
+  $("valModel").textContent = c.model_mode === "v4_faithful" ? "原色 v4" : "清透 v3";
+
   document.querySelectorAll("#scaleSeg .seg-mini-btn").forEach((btn) => {
     btn.classList.toggle("active", Math.abs(parseFloat(btn.dataset.scale) - c.scale) < 0.02);
   });
-  $("valScale").textContent = c.scale >= 0.95 ? "1.0× 细节" : c.scale >= 0.7 ? "0.75× 均衡" : "0.65× 宽纹";
+  $("valScale").textContent = c.scale >= 0.95 ? "1.0× 原图" : c.scale >= 0.7 ? "0.75× 压缩" : "0.65× 宽纹";
 
   $("slChroma").value = Math.round(c.chroma_clean * 100);
   $("valChroma").textContent = `${Math.round(c.chroma_clean * 100)}%`;
@@ -132,6 +142,19 @@ function syncControlsFromConfig() {
   $("chkFinish").checked = !!c.finish_enabled;
   $("finishControls").classList.toggle("disabled", !c.finish_enabled);
 
+  document.querySelectorAll("#lookSeg .seg-mini-btn").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.look === c.look_filter);
+  });
+
+  $("slExposure").value = Math.round(c.exposure * 100);
+  $("valExposure").textContent = `${c.exposure >= 0 ? "+" : ""}${c.exposure.toFixed(2)}`;
+
+  $("slContrast").value = Math.round(c.contrast * 100);
+  $("valContrast").textContent = `${c.contrast >= 0 ? "+" : ""}${Math.round(c.contrast * 100)}%`;
+
+  $("slWarmth").value = Math.round(c.warmth * 100);
+  $("valWarmth").textContent = `${c.warmth >= 0 ? "+" : ""}${Math.round(c.warmth * 100)}`;
+
   $("slDehaze").value = Math.round(c.dehaze * 100);
   $("valDehaze").textContent = `${Math.round(c.dehaze * 100)}%`;
 
@@ -142,7 +165,7 @@ function syncControlsFromConfig() {
   $("valClarity").textContent = `${Math.round(c.micro_contrast * 100)}%`;
 
   $("slVibrance").value = Math.round(c.vibrance * 100);
-  $("valVibrance").textContent = `${Math.round(c.vibrance * 100)}%`;
+  $("valVibrance").textContent = `${c.vibrance >= 0 ? "+" : ""}${Math.round(c.vibrance * 100)}%`;
 
   $("btnCompareToggle").classList.toggle("active", !!c.export_compare);
   document.querySelectorAll("#crfSeg .seg-mini-btn").forEach((btn) => {
@@ -155,20 +178,26 @@ function syncControlsFromConfig() {
   $("btnRectifyClear").classList.toggle("hidden", !hasRectify);
 
   const label =
-    c.preset === "pure_research" ? "纯净科研" :
+    c.preset === "pure_research" ? "原色纯去纹" :
     c.preset === "wide_moire" ? "宽纹清理" :
-    c.preset === "screen_hd" ? "录屏高清" : "自定义修复";
+    c.preset === "screen_hd" ? "录屏高清" : (c.model_mode === "v4_faithful" ? "自定义 · 原色 v4" : "自定义 · 清透 v3");
   $("previewTagText").textContent = label;
 }
+
+const LOOK_FILTERS = {
+  none:     { exposure: 0.0,  contrast: 0.0,  warmth: 0.0,  dehaze: 0.45, sharpness: 0.45, micro_contrast: 0.12, vibrance: 0.15 },
+  esports:  { exposure: 0.04, contrast: 0.12, warmth: -0.02, dehaze: 0.65, sharpness: 0.62, micro_contrast: 0.18, vibrance: 0.24 },
+  document: { exposure: 0.34, contrast: 0.22, warmth: 0.0,  dehaze: 0.72, sharpness: 0.35, micro_contrast: 0.08, vibrance: -0.25 },
+  cinema:   { exposure: -0.04, contrast: 0.08, warmth: 0.08, dehaze: 0.30, sharpness: 0.25, micro_contrast: 0.06, vibrance: 0.05 },
+};
 
 function applyPreset(key) {
   const p = state.presets[key];
   if (!p) {
-    // Fallback defaults if engine init is still warming
     const fallback = {
-      screen_hd: { scale: 0.75, tone_anchor: 0.55, temporal_ema: 0.25, chroma_clean: 0.80, finish_enabled: true, dehaze: 0.65, sharpness: 0.70, micro_contrast: 0.16, vibrance: 0.20 },
-      wide_moire: { scale: 0.65, tone_anchor: 0.50, temporal_ema: 0.28, chroma_clean: 0.92, finish_enabled: true, dehaze: 0.72, sharpness: 0.78, micro_contrast: 0.18, vibrance: 0.22 },
-      pure_research: { scale: 1.0, tone_anchor: 0.75, temporal_ema: 0.22, chroma_clean: 0.0, finish_enabled: false, dehaze: 0.0, sharpness: 0.0, micro_contrast: 0.0, vibrance: 0.0 },
+      screen_hd: { model_mode: "v3_vivid", scale: 1.0, tone_anchor: 0.25, temporal_ema: 0.22, chroma_clean: 0.35, finish_enabled: true, look_filter: "none", exposure: 0.0, contrast: 0.0, warmth: 0.0, dehaze: 0.45, sharpness: 0.45, micro_contrast: 0.12, vibrance: 0.15 },
+      wide_moire: { model_mode: "v3_vivid", scale: 0.65, tone_anchor: 0.25, temporal_ema: 0.25, chroma_clean: 0.65, finish_enabled: true, look_filter: "none", exposure: 0.0, contrast: 0.0, warmth: 0.0, dehaze: 0.50, sharpness: 0.55, micro_contrast: 0.14, vibrance: 0.18 },
+      pure_research: { model_mode: "v4_faithful", scale: 1.0, tone_anchor: 0.0, temporal_ema: 0.0, chroma_clean: 0.0, finish_enabled: false, look_filter: "none", exposure: 0.0, contrast: 0.0, warmth: 0.0, dehaze: 0.0, sharpness: 0.0, micro_contrast: 0.0, vibrance: 0.0 },
     }[key];
     if (!fallback) return;
     state.config = { ...state.config, preset: key, ...fallback };
@@ -176,11 +205,16 @@ function applyPreset(key) {
     state.config = {
       ...state.config,
       preset: key,
+      model_mode: p.model_mode || "v3_vivid",
       scale: p.scale,
       tone_anchor: p.tone_anchor,
       temporal_ema: p.temporal_ema,
       chroma_clean: p.chroma_clean,
       finish_enabled: p.finish_enabled,
+      look_filter: p.look_filter || "none",
+      exposure: p.exposure ?? 0.0,
+      contrast: p.contrast ?? 0.0,
+      warmth: p.warmth ?? 0.0,
       dehaze: p.dehaze,
       sharpness: p.sharpness,
       micro_contrast: p.micro_contrast,
@@ -529,6 +563,15 @@ function bindEvents() {
   });
 
   // Tuning controls
+  document.querySelectorAll("#modelSeg .seg-mini-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.config.model_mode = btn.dataset.model;
+      state.config.preset = "custom";
+      syncControlsFromConfig();
+      schedulePreview(50);
+    });
+  });
+
   document.querySelectorAll("#scaleSeg .seg-mini-btn").forEach((btn) => {
     btn.addEventListener("click", () => {
       state.config.scale = parseFloat(btn.dataset.scale);
@@ -538,10 +581,26 @@ function bindEvents() {
     });
   });
 
+  document.querySelectorAll("#lookSeg .seg-mini-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const k = btn.dataset.look;
+      const f = LOOK_FILTERS[k];
+      if (!f) return;
+      state.config = { ...state.config, ...f, look_filter: k, finish_enabled: true, preset: "custom" };
+      // Document scan look pairs best with v4_faithful to guarantee zero local white halo!
+      if (k === "document") state.config.model_mode = "v4_faithful";
+      syncControlsFromConfig();
+      schedulePreview(50);
+    });
+  });
+
   const bindSlider = (id, key) => {
     $(id).addEventListener("input", (e) => {
       state.config[key] = parseFloat(e.target.value) / 100.0;
       state.config.preset = "custom";
+      if (["exposure", "contrast", "warmth", "dehaze", "sharpness", "micro_contrast", "vibrance"].includes(key)) {
+        state.config.look_filter = "none";
+      }
       syncControlsFromConfig();
       schedulePreview(110);
     });
@@ -549,6 +608,9 @@ function bindEvents() {
   bindSlider("slChroma", "chroma_clean");
   bindSlider("slTone", "tone_anchor");
   bindSlider("slTemporal", "temporal_ema");
+  bindSlider("slExposure", "exposure");
+  bindSlider("slContrast", "contrast");
+  bindSlider("slWarmth", "warmth");
   bindSlider("slDehaze", "dehaze");
   bindSlider("slSharp", "sharpness");
   bindSlider("slClarity", "micro_contrast");

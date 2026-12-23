@@ -49,7 +49,7 @@
         <nav class="mode-capsule" id="modeCapsule" aria-label="修复模式">
           <button class="capsule-item active" data-preset="screen_hd" type="button">录屏高清</button>
           <button class="capsule-item" data-preset="wide_moire" type="button">宽纹清理</button>
-          <button class="capsule-item" data-preset="pure_research" type="button">纯净科研</button>
+          <button class="capsule-item" data-preset="pure_research" type="button">原色纯去纹</button>
         </nav>
 
         <!-- Right Controls + Minimalist Frameless Window Chrome -->
@@ -359,26 +359,35 @@
         <div class="tuning-body">
           <div class="tune-section">
             <div class="tune-sec-head">
-              <span>去摩尔纹引擎</span>
-              <span class="tune-val" id="valScale">0.75× 均衡</span>
+              <span>去纹神经网络</span>
+              <span class="tune-val" id="valModel">清透 v3</span>
+            </div>
+            <div class="seg-mini full" id="modelSeg">
+              <button class="seg-mini-btn active" data-model="v3_vivid" type="button" title="主推：去纹最彻底、自带通透对比">清透 v3</button>
+              <button class="seg-mini-btn" data-model="v4_faithful" type="button" title="光照解耦：零白晕、保原片曝光与星空">原色 v4</button>
+            </div>
+
+            <div class="tune-sec-head" style="margin-top:8px;">
+              <span>处理分辨率</span>
+              <span class="tune-val" id="valScale">1.0× 原图</span>
             </div>
             <div class="seg-mini full" id="scaleSeg">
-              <button class="seg-mini-btn" data-scale="1.0" type="button">1.0× 细节</button>
-              <button class="seg-mini-btn active" data-scale="0.75" type="button">0.75× 均衡</button>
+              <button class="seg-mini-btn active" data-scale="1.0" type="button">1.0× 原图</button>
+              <button class="seg-mini-btn" data-scale="0.75" type="button">0.75× 压缩</button>
               <button class="seg-mini-btn" data-scale="0.65" type="button">0.65× 宽纹</button>
             </div>
 
             <div class="tune-row">
-              <div class="tune-label"><span>色度残纹净化</span><span id="valChroma">80%</span></div>
-              <input type="range" class="slider" id="slChroma" min="0" max="100" value="80" />
+              <div class="tune-label"><span>色度残纹净化</span><span id="valChroma">35%</span></div>
+              <input type="range" class="slider" id="slChroma" min="0" max="100" value="35" />
             </div>
             <div class="tune-row">
-              <div class="tune-label"><span>原色调锚定</span><span id="valTone">55%</span></div>
-              <input type="range" class="slider" id="slTone" min="0" max="100" value="55" />
+              <div class="tune-label"><span>原色调锚定</span><span id="valTone">25%</span></div>
+              <input type="range" class="slider" id="slTone" min="0" max="100" value="25" />
             </div>
             <div class="tune-row" id="rowTemporal">
-              <div class="tune-label"><span>时域稳像</span><span id="valTemporal">25%</span></div>
-              <input type="range" class="slider" id="slTemporal" min="0" max="45" value="25" />
+              <div class="tune-label"><span>时域稳像</span><span id="valTemporal">22%</span></div>
+              <input type="range" class="slider" id="slTemporal" min="0" max="45" value="22" />
             </div>
           </div>
 
@@ -386,7 +395,7 @@
 
           <div class="tune-section">
             <div class="tune-sec-head">
-              <span>录屏质感增强</span>
+              <span>画面美化与调色</span>
               <label class="switch">
                 <input type="checkbox" id="chkFinish" checked />
                 <span class="switch-track"></span>
@@ -394,21 +403,39 @@
             </div>
 
             <div class="finish-controls" id="finishControls">
-              <div class="tune-row">
-                <div class="tune-label"><span>去反光灰雾 · 黑位</span><span id="valDehaze">65%</span></div>
-                <input type="range" class="slider" id="slDehaze" min="0" max="100" value="65" />
+              <div class="seg-mini full" id="lookSeg" style="margin-bottom:6px;">
+                <button class="seg-mini-btn active" data-look="none" type="button">标准</button>
+                <button class="seg-mini-btn" data-look="esports" type="button">电竞通透</button>
+                <button class="seg-mini-btn" data-look="document" type="button">文档洁白</button>
+                <button class="seg-mini-btn" data-look="cinema" type="button">柔和胶片</button>
               </div>
               <div class="tune-row">
-                <div class="tune-label"><span>清晰度 (FidelityFX CAS)</span><span id="valSharp">70%</span></div>
-                <input type="range" class="slider" id="slSharp" min="0" max="100" value="70" />
+                <div class="tune-label"><span>曝光亮度</span><span id="valExposure">0.00</span></div>
+                <input type="range" class="slider" id="slExposure" min="-50" max="50" value="0" />
               </div>
               <div class="tune-row">
-                <div class="tune-label"><span>通透微对比</span><span id="valClarity">16%</span></div>
-                <input type="range" class="slider" id="slClarity" min="0" max="35" value="16" />
+                <div class="tune-label"><span>全局对比度</span><span id="valContrast">0%</span></div>
+                <input type="range" class="slider" id="slContrast" min="-40" max="40" value="0" />
               </div>
               <div class="tune-row">
-                <div class="tune-label"><span>色彩鲜活度</span><span id="valVibrance">20%</span></div>
-                <input type="range" class="slider" id="slVibrance" min="0" max="40" value="20" />
+                <div class="tune-label"><span>色温（冷 ↔ 暖）</span><span id="valWarmth">0</span></div>
+                <input type="range" class="slider" id="slWarmth" min="-30" max="30" value="0" />
+              </div>
+              <div class="tune-row">
+                <div class="tune-label"><span>去反光灰雾 · 黑位</span><span id="valDehaze">45%</span></div>
+                <input type="range" class="slider" id="slDehaze" min="0" max="100" value="45" />
+              </div>
+              <div class="tune-row">
+                <div class="tune-label"><span>清晰度 (FidelityFX CAS)</span><span id="valSharp">45%</span></div>
+                <input type="range" class="slider" id="slSharp" min="0" max="100" value="45" />
+              </div>
+              <div class="tune-row">
+                <div class="tune-label"><span>通透微对比</span><span id="valClarity">12%</span></div>
+                <input type="range" class="slider" id="slClarity" min="0" max="35" value="12" />
+              </div>
+              <div class="tune-row">
+                <div class="tune-label"><span>色彩鲜活度</span><span id="valVibrance">15%</span></div>
+                <input type="range" class="slider" id="slVibrance" min="-30" max="40" value="15" />
               </div>
             </div>
           </div>

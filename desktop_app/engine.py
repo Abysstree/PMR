@@ -33,15 +33,20 @@ IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".tif", ".tiff"}
 @dataclass
 class ProcessConfig:
     preset: str = "screen_hd"
-    scale: float = 0.75               # 1.0 (native), 0.75 (balanced), 0.65 (wide moiré)
-    tone_anchor: float = 0.55         # 0..1 ISP ultra-low-frequency tone preservation
-    temporal_ema: float = 0.25        # 0..0.45 motion-gated temporal stabilization (video)
-    chroma_clean: float = 0.80        # 0..1 edge-preserving chroma-only moiré suppression
-    finish_enabled: bool = True       # master switch for Screen-Capture HD Finish
-    dehaze: float = 0.65              # 0..1 screen veiling-glare removal & black-floor restore
-    sharpness: float = 0.70           # 0..1 AMD FidelityFX CAS game-grade sharpening
-    micro_contrast: float = 0.16      # 0..0.4 mid-tone clarity boost
-    vibrance: float = 0.20            # 0..0.45 saturation-aware HDMI color restore
+    model_mode: str = "v3_vivid"      # "v3_vivid" (PMRNet-v3 crisp) | "v4_faithful" (ID-PMRNet uniform/faithful)
+    scale: float = 1.0                # 1.0 (native, default), 0.75 (user opt-in), 0.65 (user opt-in wide moiré)
+    tone_anchor: float = 0.25         # 0..1 gentle ISP low-freq tone anchor
+    temporal_ema: float = 0.22        # 0..0.45 motion-gated temporal stabilization (video)
+    chroma_clean: float = 0.35        # 0..1 edge-preserving chroma-only moiré cleanup
+    finish_enabled: bool = True       # master switch for Screen-Capture HD Finish & grading
+    look_filter: str = "none"         # "none" | "esports" | "document" | "cinema"
+    exposure: float = 0.0             # -0.50..+0.50 EV global exposure shift
+    contrast: float = 0.0             # -0.40..+0.40 global contrast around mid-gray
+    warmth: float = 0.0               # -0.30..+0.30 white-balance warmth (cool <-> warm)
+    dehaze: float = 0.45              # 0..1 screen veiling-glare removal & uniform black/white floor
+    sharpness: float = 0.45           # 0..1 AMD FidelityFX CAS luminance sharpening
+    micro_contrast: float = 0.12      # 0..0.4 mid-tone clarity boost
+    vibrance: float = 0.15            # -0.30..+0.45 saturation-aware color restore
     crf: int = 18                     # H.264 output quality (18=high, 21=balanced)
     export_compare: bool = False      # also write side-by-side Before/After comparison
     # Optional normalized 4-corner perspective quad [(x0,y0),(x1,y1),(x2,y2),(x3,y3)] in TL,TR,BR,BL order
@@ -59,38 +64,53 @@ class ProcessConfig:
 PRESETS: dict[str, dict] = {
     "screen_hd": {
         "name": "录屏高清质感",
-        "subtitle": "消除波纹 + 去反光灰雾 + 游戏级锐化",
-        "scale": 0.75,
-        "tone_anchor": 0.55,
-        "temporal_ema": 0.25,
-        "chroma_clean": 0.80,
+        "subtitle": "v3 清透去纹 + 原图 1.0× + 通透锐化",
+        "model_mode": "v3_vivid",
+        "scale": 1.0,
+        "tone_anchor": 0.25,
+        "temporal_ema": 0.22,
+        "chroma_clean": 0.35,
         "finish_enabled": True,
-        "dehaze": 0.65,
-        "sharpness": 0.70,
-        "micro_contrast": 0.16,
-        "vibrance": 0.20,
+        "look_filter": "none",
+        "exposure": 0.0,
+        "contrast": 0.0,
+        "warmth": 0.0,
+        "dehaze": 0.45,
+        "sharpness": 0.45,
+        "micro_contrast": 0.12,
+        "vibrance": 0.15,
     },
     "wide_moire": {
         "name": "宽纹强力清理",
-        "subtitle": "大感受野强力抑制粗彩虹纹 + 通透增强",
+        "subtitle": "降采样大感受野清理超粗像素格/彩虹纹",
+        "model_mode": "v3_vivid",
         "scale": 0.65,
-        "tone_anchor": 0.50,
-        "temporal_ema": 0.28,
-        "chroma_clean": 0.92,
+        "tone_anchor": 0.25,
+        "temporal_ema": 0.25,
+        "chroma_clean": 0.65,
         "finish_enabled": True,
-        "dehaze": 0.72,
-        "sharpness": 0.78,
-        "micro_contrast": 0.18,
-        "vibrance": 0.22,
+        "look_filter": "none",
+        "exposure": 0.0,
+        "contrast": 0.0,
+        "warmth": 0.0,
+        "dehaze": 0.50,
+        "sharpness": 0.55,
+        "micro_contrast": 0.14,
+        "vibrance": 0.18,
     },
     "pure_research": {
-        "name": "科研纯净去纹",
-        "subtitle": "原始分辨率纯去摩尔纹，零画质美化",
+        "name": "原色纯去纹",
+        "subtitle": "v4 光照解耦原图 1.0×，零白晕零调色直出",
+        "model_mode": "v4_faithful",
         "scale": 1.0,
-        "tone_anchor": 0.75,
-        "temporal_ema": 0.22,
+        "tone_anchor": 0.0,
+        "temporal_ema": 0.0,
         "chroma_clean": 0.0,
         "finish_enabled": False,
+        "look_filter": "none",
+        "exposure": 0.0,
+        "contrast": 0.0,
+        "warmth": 0.0,
         "dehaze": 0.0,
         "sharpness": 0.0,
         "micro_contrast": 0.0,
@@ -105,21 +125,38 @@ def get_app_root() -> Path:
     return Path(__file__).resolve().parent
 
 
-def find_model_path() -> Path:
+def find_model_paths() -> dict[str, Path]:
+    """Discover available ONNX models mapped by engine mode (`v3_vivid`, `v4_faithful`)."""
     root = get_app_root()
-    candidates = [
-        root / "models" / "esdnet_fp16.onnx",
-        root / "_internal" / "models" / "esdnet_fp16.onnx",
-        root / "models" / "esdnet_base.onnx",
-        root.parent / "outputs" / "deploy" / "esdnet_fp16.onnx",
-        root.parent / "outputs" / "deploy" / "esdnet_base.onnx",
+    search_dirs = [
+        root / "models",
+        root / "_internal" / "models",
+        root.parent / "outputs" / "deploy",
     ]
-    for p in candidates:
-        if p.is_file():
-            return p
-    raise FileNotFoundError(
-        "未找到 ONNX 模型文件（models/esdnet_fp16.onnx）。请确认程序目录完整。"
-    )
+    found: dict[str, Path] = {}
+    spec = {
+        "v3_vivid": ["pmrnet_v3_fp16.onnx", "esdnet_fp16.onnx", "esdnet_base.onnx"],
+        "v4_faithful": ["id_pmrnet_fp16.onnx"],
+    }
+    for mode, names in spec.items():
+        for d in search_dirs:
+            for nm in names:
+                p = d / nm
+                if p.is_file():
+                    found[mode] = p
+                    break
+            if mode in found:
+                break
+    if not found:
+        raise FileNotFoundError(
+            "未找到 ONNX 模型文件（models/pmrnet_v3_fp16.onnx 或 id_pmrnet_fp16.onnx）。请确认程序目录完整。"
+        )
+    return found
+
+
+def find_model_path() -> Path:
+    models = find_model_paths()
+    return models.get("v3_vivid") or next(iter(models.values()))
 
 
 def find_ffmpeg_exe() -> str:
@@ -306,10 +343,16 @@ def apply_screen_capture_finish(
     cfg: ProcessConfig,
     state: Optional[TemporalState] = None,
 ) -> np.ndarray:
-    """Fast (<12 ms @ 1080p) Screen-Capture Finish: chroma moiré clean + glare dehaze + CAS + vibrance."""
+    """Fast (<12 ms @ 1080p) Screen-Capture Finish & Manual Color Grading."""
     need_chroma = cfg.chroma_clean > 1e-4
     need_finish = cfg.finish_enabled and (
-        cfg.dehaze > 1e-4 or cfg.micro_contrast > 1e-4 or cfg.sharpness > 1e-4 or cfg.vibrance > 1e-4
+        cfg.dehaze > 1e-4
+        or cfg.micro_contrast > 1e-4
+        or cfg.sharpness > 1e-4
+        or abs(cfg.vibrance) > 1e-4
+        or abs(cfg.exposure) > 1e-4
+        or abs(cfg.contrast) > 1e-4
+        or abs(cfg.warmth) > 1e-4
     )
     if not need_chroma and not need_finish:
         return y_f32
@@ -349,9 +392,21 @@ def apply_screen_capture_finish(
                 p_lo, p_hi = state.smooth_p_lo, state.smooth_p_hi
 
             black_shift = min(max(p_lo - 0.015, 0.0), 0.18) * cfg.dehaze
-            white_scale = max(p_hi - black_shift, 0.72)
+            white_scale = max(p_hi - black_shift, 0.62)
             Y = np.clip((Y - black_shift) / white_scale, 0.0, 1.0)
             Y = np.clip(Y + (0.12 * cfg.dehaze) * Y * (1.0 - Y) * (2.0 * Y - 1.0), 0.0, 1.0)
+
+        # 2b. Manual Global Exposure, Contrast, and White-Balance Warmth (100% spatially uniform!)
+        if abs(cfg.exposure) > 1e-4:
+            ev_gain = float(2.0 ** np.clip(cfg.exposure, -0.8, 0.8))
+            Y = np.clip(Y * ev_gain, 0.0, 1.0)
+        if abs(cfg.contrast) > 1e-4:
+            c_gain = 1.0 + float(np.clip(cfg.contrast, -0.5, 0.6))
+            Y = np.clip((Y - 0.5) * c_gain + 0.5, 0.0, 1.0)
+        if abs(cfg.warmth) > 1e-4:
+            w_shift = float(np.clip(cfg.warmth, -0.35, 0.35)) * 0.08
+            Cr = np.clip(Cr + w_shift, 0.0, 1.0)
+            Cb = np.clip(Cb - w_shift, 0.0, 1.0)
 
         # 3. Local Micro-Contrast / Clarity (mid-tone weighted)
         if cfg.micro_contrast > 1e-4:
@@ -368,12 +423,12 @@ def apply_screen_capture_finish(
         if cfg.sharpness > 1e-4:
             Y = fidelityfx_cas_luma(Y, cfg.sharpness)
 
-        # 5. Subtle HDMI Vibrance
-        if cfg.vibrance > 1e-4:
+        # 5. Subtle HDMI Vibrance (also supports negative desaturation for clean B&W-like docs)
+        if abs(cfg.vibrance) > 1e-4:
             cr_c = Cr - 0.5
             cb_c = Cb - 0.5
             sat = np.sqrt(cr_c * cr_c + cb_c * cb_c) * 2.0
-            gain = 1.0 + cfg.vibrance * np.clip(1.0 - sat, 0.15, 1.0)
+            gain = np.clip(1.0 + cfg.vibrance * np.clip(1.0 - sat, 0.20, 1.0), 0.0, 1.8)
             Cr = np.clip(0.5 + cr_c * gain, 0.0, 1.0)
             Cb = np.clip(0.5 + cb_c * gain, 0.0, 1.0)
 
@@ -382,27 +437,48 @@ def apply_screen_capture_finish(
 
 
 class PMREngine:
-    """Thread-safe wrapper around ONNX Runtime DirectML/CPU for images and videos."""
+    """Thread-safe wrapper around ONNX Runtime DirectML/CPU supporting dual v3/v4 models."""
 
     def __init__(self, model_path: Optional[Path] = None):
-        self.model_path = model_path or find_model_path()
-        so = ort.SessionOptions()
-        so.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
-        so.enable_mem_pattern = False
-        so.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
+        if model_path is not None:
+            self.model_paths = {"v3_vivid": Path(model_path)}
+        else:
+            self.model_paths = find_model_paths()
 
         avail = ort.get_available_providers()
-        providers = ["DmlExecutionProvider", "CPUExecutionProvider"] if "DmlExecutionProvider" in avail else ["CPUExecutionProvider"]
-        self.session = ort.InferenceSession(str(self.model_path), sess_options=so, providers=providers)
-        self.active_providers = self.session.get_providers()
-        self.using_gpu = "DmlExecutionProvider" in self.active_providers
-        self.in_info = self.session.get_inputs()[0]
-        self.in_name = self.in_info.name
-        self.out_name = self.session.get_outputs()[0].name
-        self.is_fp16 = "float16" in self.in_info.type.lower()
+        self._providers = ["DmlExecutionProvider", "CPUExecutionProvider"] if "DmlExecutionProvider" in avail else ["CPUExecutionProvider"]
+        self._sessions: dict[str, tuple[ort.InferenceSession, str, str, bool]] = {}
+
+        default_mode = "v3_vivid" if "v3_vivid" in self.model_paths else next(iter(self.model_paths))
+        self.active_mode = default_mode
+        sess, _, _, is_fp16 = self._get_session(default_mode)
+        self.model_path = self.model_paths[default_mode]
+        self.using_gpu = "DmlExecutionProvider" in sess.get_providers()
+        self.is_fp16 = is_fp16
 
         self.ffmpeg_exe = find_ffmpeg_exe()
         self.has_nvenc = probe_nvenc_available(self.ffmpeg_exe)
+
+    def _resolve_mode(self, mode: str) -> str:
+        if mode in self.model_paths:
+            return mode
+        return "v3_vivid" if "v3_vivid" in self.model_paths else next(iter(self.model_paths))
+
+    def _get_session(self, mode: str) -> tuple[ort.InferenceSession, str, str, bool]:
+        m = self._resolve_mode(mode)
+        if m not in self._sessions:
+            so = ort.SessionOptions()
+            so.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+            so.enable_mem_pattern = False
+            so.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
+            sess = ort.InferenceSession(str(self.model_paths[m]), sess_options=so, providers=self._providers)
+            in_info = sess.get_inputs()[0]
+            out_name = sess.get_outputs()[0].name
+            is_fp16 = "float16" in in_info.type.lower()
+            self._sessions[m] = (sess, in_info.name, out_name, is_fp16)
+        self.active_mode = m
+        self.model_path = self.model_paths[m]
+        return self._sessions[m]
 
     def device_summary(self) -> dict:
         return {
@@ -410,15 +486,66 @@ class PMREngine:
             "precision": "FP16" if self.is_fp16 else "FP32",
             "encoder": "NVENC H.264" if self.has_nvenc else "x264",
             "model": self.model_path.name,
+            "available_modes": list(self.model_paths.keys()),
         }
 
-    def infer_neural(self, img_rgb_u8: np.ndarray, scale: float = 1.0) -> np.ndarray:
-        """Run ESDNet ONNX at requested scale and return RGB float32 [0..1] at original size."""
+    def _run_patch(self, patch_u8: np.ndarray, mode: str) -> np.ndarray:
+        sess, in_name, out_name, is_fp16 = self._get_session(mode)
+        ph_in, pw_in = patch_u8.shape[:2]
+        pad_h = (32 - ph_in % 32) % 32
+        pad_w = (32 - pw_in % 32) % 32
+        if pad_h or pad_w:
+            work_pad = cv2.copyMakeBorder(patch_u8, 0, pad_h, 0, pad_w, cv2.BORDER_REFLECT_101)
+        else:
+            work_pad = patch_u8
+        dtype = np.float16 if is_fp16 else np.float32
+        x = (work_pad.astype(np.float32) / 255.0).transpose(2, 0, 1)[None, ...].astype(dtype)
+        y = sess.run([out_name], {in_name: x})[0]
+        return np.clip(y[0, :, :ph_in, :pw_in].astype(np.float32).transpose(1, 2, 0), 0.0, 1.0)
+
+    def _run_tiled(self, work_u8: np.ndarray, mode: str, tile: int = 2048, overlap: int = 128) -> np.ndarray:
+        """Lossless overlapped tiling for ultra-high-res (>2560px, e.g. 18MP/24MP) photos without downscaling."""
+        h, w = work_u8.shape[:2]
+        stride = tile - overlap
+        ys = list(range(0, max(1, h - tile + 1), stride))
+        if ys[-1] + tile < h:
+            ys.append(max(0, h - tile))
+        xs = list(range(0, max(1, w - tile + 1), stride))
+        if xs[-1] + tile < w:
+            xs.append(max(0, w - tile))
+
+        acc = np.zeros((h, w, 3), dtype=np.float32)
+        wsum = np.zeros((h, w, 1), dtype=np.float32)
+        for y0 in ys:
+            y1 = min(h, y0 + tile)
+            th = y1 - y0
+            wy = np.ones(th, dtype=np.float32)
+            if y0 > 0:
+                ramp = min(overlap, th)
+                wy[:ramp] = np.linspace(0.0, 1.0, ramp, dtype=np.float32)
+            if y1 < h:
+                ramp = min(overlap, th)
+                wy[-ramp:] = np.minimum(wy[-ramp:], np.linspace(1.0, 0.0, ramp, dtype=np.float32))
+            for x0 in xs:
+                x1 = min(w, x0 + tile)
+                tw = x1 - x0
+                wx = np.ones(tw, dtype=np.float32)
+                if x0 > 0:
+                    ramp = min(overlap, tw)
+                    wx[:ramp] = np.linspace(0.0, 1.0, ramp, dtype=np.float32)
+                if x1 < w:
+                    ramp = min(overlap, tw)
+                    wx[-ramp:] = np.minimum(wx[-ramp:], np.linspace(1.0, 0.0, ramp, dtype=np.float32))
+                w2d = (wy[:, None] * wx[None, :])[:, :, None] + 1e-4
+                out_tile = self._run_patch(work_u8[y0:y1, x0:x1], mode)
+                acc[y0:y1, x0:x1] += out_tile * w2d
+                wsum[y0:y1, x0:x1] += w2d
+        return np.clip(acc / wsum, 0.0, 1.0)
+
+    def infer_neural(self, img_rgb_u8: np.ndarray, scale: float = 1.0, model_mode: str = "v3_vivid") -> np.ndarray:
+        """Run selected ONNX model at the exact user-requested scale (1.0 = native uncompressed resolution)."""
         h, w = img_rgb_u8.shape[:2]
-        # Guard ultra-high-res photos (e.g., 18MP) on consumer GPUs by capping working edge to 2560 unless scale=1.0
         eff_scale = float(np.clip(scale, 0.45, 1.0))
-        if max(h, w) * eff_scale > 2560 and eff_scale < 0.999:
-            eff_scale = 2560.0 / max(h, w)
 
         if eff_scale < 0.999:
             sw = max(64, int(round(w * eff_scale)))
@@ -428,17 +555,11 @@ class PMREngine:
             work = img_rgb_u8
             sh, sw = h, w
 
-        pad_h = (32 - sh % 32) % 32
-        pad_w = (32 - sw % 32) % 32
-        if pad_h or pad_w:
-            work_pad = cv2.copyMakeBorder(work, 0, pad_h, 0, pad_w, cv2.BORDER_REFLECT_101)
+        # Preserve 100% native pixels on 18MP/24MP photos via lossless overlapped tiling (safe on 6-8 GB GPUs)
+        if max(sh, sw) > 2560:
+            y_f32 = self._run_tiled(work, model_mode, tile=2048, overlap=128)
         else:
-            work_pad = work
-
-        dtype = np.float16 if self.is_fp16 else np.float32
-        x = (work_pad.astype(np.float32) / 255.0).transpose(2, 0, 1)[None, ...].astype(dtype)
-        y = self.session.run([self.out_name], {self.in_name: x})[0]
-        y_f32 = np.clip(y[0, :, :sh, :sw].astype(np.float32).transpose(1, 2, 0), 0.0, 1.0)
+            y_f32 = self._run_patch(work, model_mode)
 
         if eff_scale < 0.999:
             y_f32 = cv2.resize(y_f32, (w, h), interpolation=cv2.INTER_LINEAR)
@@ -455,7 +576,7 @@ class PMREngine:
         work_before = apply_perspective_rectify(raw_rgb_u8, cfg.rectify_corners)
         x_f32 = work_before.astype(np.float32) / 255.0
 
-        y_f32 = self.infer_neural(work_before, scale=cfg.scale)
+        y_f32 = self.infer_neural(work_before, scale=cfg.scale, model_mode=cfg.model_mode)
         y_f32 = tone_anchor_fast(x_f32, y_f32, cfg.tone_anchor)
 
         # Motion-gated temporal residual stabilization for videos

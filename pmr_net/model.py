@@ -93,9 +93,10 @@ class SpatialScaleFusion(nn.Module):
     zero-drop warm-start loading from upstream ESDNet checkpoints.
     """
 
-    def __init__(self, in_chnls: int, ratio: int = 4, use_local: bool = True):
+    def __init__(self, in_chnls: int, ratio: int = 4, use_local: bool = True, hybrid_csaf: bool = False):
         super().__init__()
         self.use_local = use_local
+        self.hybrid_csaf = hybrid_csaf
         self.squeeze = nn.AdaptiveAvgPool2d((1, 1))
         self.compress1 = nn.Conv2d(in_chnls, in_chnls // ratio, 1, 1, 0)
         self.compress2 = nn.Conv2d(in_chnls // ratio, in_chnls // ratio, 1, 1, 0)
@@ -105,6 +106,16 @@ class SpatialScaleFusion(nn.Module):
             self.local_dw = nn.Conv2d(in_chnls, in_chnls, kernel_size=5, padding=2, groups=in_chnls, bias=True)
             nn.init.zeros_(self.local_dw.weight)
             nn.init.zeros_(self.local_dw.bias)
+            if hybrid_csaf:
+                # Zero-init per-channel local/global blend: tanh(0)=0 -> exact pretrained warm-start at step 0,
+                # with non-zero gradient tanh'(0)=1 so local spatial routing wakes up cleanly on step 1.
+                self.local_alpha = nn.Parameter(torch.zeros(1, in_chnls, 1, 1))
+                self._baked_alpha: Optional[torch.Tensor] = None
+
+    def bake_for_deploy(self):
+        """Fold tanh(local_alpha) into a constant tensor so ONNX export contains zero FP16 Tanh ops."""
+        if self.use_local and self.hybrid_csaf:
+            self._baked_alpha = torch.tanh(self.local_alpha.detach())
 
     def _local_pool(self, feat: torch.Tensor) -> torch.Tensor:
         # Smooth 8x spatial pooling (~16-64px local window depending on pyramid level)
@@ -112,7 +123,20 @@ class SpatialScaleFusion(nn.Module):
         return F.avg_pool2d(feat, kernel_size=8, stride=8, ceil_mode=True)
 
     def forward(self, x0: torch.Tensor, x2: torch.Tensor, x4: torch.Tensor) -> torch.Tensor:
-        if self.use_local:
+        if self.use_local and self.hybrid_csaf:
+            ctx_g = torch.cat([self.squeeze(x0), self.squeeze(x2), self.squeeze(x4)], dim=1)
+            ctx_l = torch.cat([self._local_pool(x0), self._local_pool(x2), self._local_pool(x4)], dim=1)
+            ctx_l = ctx_l + self.local_dw(ctx_l)
+            alpha = (
+                self._baked_alpha.to(device=ctx_g.device, dtype=ctx_g.dtype)
+                if (not self.training and getattr(self, "_baked_alpha", None) is not None)
+                else torch.tanh(self.local_alpha)
+            )
+            ctx = ctx_g + alpha * (ctx_l - ctx_g)
+            att = self.excitation(F.relu(self.compress2(F.relu(self.compress1(ctx)))))
+            att = torch.sigmoid(att)
+            att = F.interpolate(att, size=x0.shape[-2:], mode="bilinear", align_corners=False)
+        elif self.use_local:
             p0 = self._local_pool(x0)
             p2 = self._local_pool(x2)
             p4 = self._local_pool(x4)
@@ -130,12 +154,19 @@ class SpatialScaleFusion(nn.Module):
 
 
 class ScaleAwareModule(nn.Module):
-    def __init__(self, in_ch: int, d_list: tuple[int, ...], inter_num: int, use_local_csaf: bool = True):
+    def __init__(
+        self,
+        in_ch: int,
+        d_list: tuple[int, ...],
+        inter_num: int,
+        use_local_csaf: bool = True,
+        hybrid_csaf: bool = False,
+    ):
         super().__init__()
         self.basic_block = DenseBlock(in_ch, d_list, inter_num)
         self.basic_block_2 = DenseBlock(in_ch, d_list, inter_num)
         self.basic_block_4 = DenseBlock(in_ch, d_list, inter_num)
-        self.fusion = SpatialScaleFusion(3 * in_ch, use_local=use_local_csaf)
+        self.fusion = SpatialScaleFusion(3 * in_ch, use_local=use_local_csaf, hybrid_csaf=hybrid_csaf)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         x_2 = F.interpolate(x, scale_factor=0.5, mode="bilinear", align_corners=False)
@@ -147,11 +178,28 @@ class ScaleAwareModule(nn.Module):
 
 
 class EncoderLevel(nn.Module):
-    def __init__(self, feature_num: int, inter_num: int, level: int, sam_number: int, use_local_csaf: bool):
+    def __init__(
+        self,
+        feature_num: int,
+        inter_num: int,
+        level: int,
+        sam_number: int,
+        use_local_csaf: bool,
+        hybrid_csaf: bool = False,
+    ):
         super().__init__()
         self.rdb = ResidualDenseBlock(feature_num, (1, 2, 1), inter_num)
         self.sam_blocks = nn.ModuleList(
-            [ScaleAwareModule(feature_num, (1, 2, 3, 2, 1), inter_num, use_local_csaf=use_local_csaf) for _ in range(sam_number)]
+            [
+                ScaleAwareModule(
+                    feature_num,
+                    (1, 2, 3, 2, 1),
+                    inter_num,
+                    use_local_csaf=use_local_csaf,
+                    hybrid_csaf=hybrid_csaf,
+                )
+                for _ in range(sam_number)
+            ]
         )
         self.level = level
         if level < 3:
@@ -170,11 +218,27 @@ class EncoderLevel(nn.Module):
 
 
 class DecoderLevel(nn.Module):
-    def __init__(self, feature_num: int, inter_num: int, sam_number: int, use_local_csaf: bool):
+    def __init__(
+        self,
+        feature_num: int,
+        inter_num: int,
+        sam_number: int,
+        use_local_csaf: bool,
+        hybrid_csaf: bool = False,
+    ):
         super().__init__()
         self.rdb = ResidualDenseBlock(feature_num, (1, 2, 1), inter_num)
         self.sam_blocks = nn.ModuleList(
-            [ScaleAwareModule(feature_num, (1, 2, 3, 2, 1), inter_num, use_local_csaf=use_local_csaf) for _ in range(sam_number)]
+            [
+                ScaleAwareModule(
+                    feature_num,
+                    (1, 2, 3, 2, 1),
+                    inter_num,
+                    use_local_csaf=use_local_csaf,
+                    hybrid_csaf=hybrid_csaf,
+                )
+                for _ in range(sam_number)
+            ]
         )
         self.conv = ConvLayer(feature_num, 12, kernel_size=3, padding=1)
 
@@ -220,8 +284,9 @@ class YCbCrHaarRefiner(nn.Module):
     producing a frequency-refined RGB residual delta_freq (zero-initialized for smooth warm-start).
     """
 
-    def __init__(self, feat_ch: int = 64, hidden: int = 32):
+    def __init__(self, feat_ch: int = 64, hidden: int = 32, zero_dc: bool = False):
         super().__init__()
+        self.zero_dc = zero_dc
         self.haar = FixedHaar2D()
         # BT.601 full-range RGB <-> YCbCr matrices as fixed buffers
         rgb2ycc = torch.tensor(
@@ -243,6 +308,7 @@ class YCbCrHaarRefiner(nn.Module):
         self.register_buffer("rgb2ycc", rgb2ycc)
         self.register_buffer("ycc2rgb", ycc2rgb)
 
+        luma_out_ch = 3 if zero_dc else 4
         # Luminance Haar-band refiner: operates at H/2 x W/2 directly on (Y_in_dwt, Y_base_dwt, dec_feat)
         self.luma_net = nn.Sequential(
             nn.Conv2d(8 + feat_ch, hidden, 3, padding=1),
@@ -250,11 +316,8 @@ class YCbCrHaarRefiner(nn.Module):
             nn.Conv2d(hidden, hidden, 3, padding=1, groups=hidden),
             nn.Conv2d(hidden, hidden, 1),
             nn.GELU(),
-            nn.Conv2d(hidden, 4, 3, padding=1),
+            nn.Conv2d(hidden, luma_out_ch, 3, padding=1),
         )
-        # Bounded LL illumination damping parameter so low-freq luminance drift stays conservative
-        self.ll_damp = nn.Parameter(torch.tensor(0.0))
-
         # Chroma wide-receptive-field refiner: operates at H/2 x W/2 on (CbCr_in, CbCr_base, dec_feat)
         self.chroma_net = nn.Sequential(
             nn.Conv2d(4 + feat_ch, hidden, 3, padding=1),
@@ -266,11 +329,23 @@ class YCbCrHaarRefiner(nn.Module):
             nn.Conv2d(hidden, 2, 3, padding=1),
         )
 
-        # Zero-init final layers so warm-start begins at exact identity contribution
-        nn.init.zeros_(self.luma_net[-1].weight)
-        nn.init.zeros_(self.luma_net[-1].bias)
-        nn.init.zeros_(self.chroma_net[-1].weight)
-        nn.init.zeros_(self.chroma_net[-1].bias)
+        if zero_dc:
+            # Non-saddle zero-init residual scaling:
+            # Output convs carry small non-zero weights (std=0.02) while learnable scales start at 0.0,
+            # giving EXACT 0.000 dB step-0 identity warm-start AND immediate non-zero gradients on step 1.
+            nn.init.normal_(self.luma_net[-1].weight, std=0.02)
+            nn.init.zeros_(self.luma_net[-1].bias)
+            nn.init.normal_(self.chroma_net[-1].weight, std=0.02)
+            nn.init.zeros_(self.chroma_net[-1].bias)
+            self.hf_scale = nn.Parameter(torch.zeros(1, 3, 1, 1))
+            self.chroma_scale = nn.Parameter(torch.zeros(1, 2, 1, 1))
+        else:
+            # Legacy Stage 1/2 checkpoint compatibility
+            self.ll_damp = nn.Parameter(torch.tensor(0.0))
+            nn.init.zeros_(self.luma_net[-1].weight)
+            nn.init.zeros_(self.luma_net[-1].bias)
+            nn.init.zeros_(self.chroma_net[-1].weight)
+            nn.init.zeros_(self.chroma_net[-1].bias)
 
     def _to_ycbcr(self, rgb: torch.Tensor) -> torch.Tensor:
         return F.conv2d(rgb, self.rgb2ycc.to(dtype=rgb.dtype))
@@ -285,16 +360,22 @@ class YCbCrHaarRefiner(nn.Module):
         y_in_dwt = self.haar.dwt(ycc_in[:, 0:1])      # (B, 4, H/2, W/2)
         y_base_dwt = self.haar.dwt(ycc_base[:, 0:1])  # (B, 4, H/2, W/2)
         dy_bands = self.luma_net(torch.cat([y_in_dwt, y_base_dwt, dec_feat_half], dim=1))
-        # Constrain LL low-frequency luminance delta to prevent cross-device exposure runaway
-        ll_scale = torch.clamp(self.ll_damp, -0.25, 0.25)
-        dy_ll = dy_bands[:, 0:1] * ll_scale
-        dy_hf = dy_bands[:, 1:4]
+        if self.zero_dc:
+            # Strictly zero-DC luminance residual (dy_ll == 0 identically -> zero exposure/bleach drift)
+            dy_ll = torch.zeros_like(y_in_dwt[:, 0:1])
+            dy_hf = dy_bands * self.hf_scale
+        else:
+            ll_scale = torch.clamp(self.ll_damp, -0.25, 0.25)
+            dy_ll = dy_bands[:, 0:1] * ll_scale
+            dy_hf = dy_bands[:, 1:4]
         delta_y = self.haar.idwt(torch.cat([dy_ll, dy_hf], dim=1))
 
         # Chroma downsampled to H/2 x W/2 (matches 4:2:0 chroma physics + wider receptive field!)
         cbcr_in_half = F.avg_pool2d(ycc_in[:, 1:3], kernel_size=2, stride=2)
         cbcr_base_half = F.avg_pool2d(ycc_base[:, 1:3], kernel_size=2, stride=2)
         dcbcr_half = self.chroma_net(torch.cat([cbcr_in_half, cbcr_base_half, dec_feat_half], dim=1))
+        if self.zero_dc:
+            dcbcr_half = dcbcr_half * self.chroma_scale
         delta_cbcr = F.interpolate(dcbcr_half, size=x_rgb.shape[-2:], mode="bilinear", align_corners=False)
 
         delta_ycc = torch.cat([delta_y, delta_cbcr], dim=1)
@@ -340,14 +421,18 @@ class SGPMRNet(nn.Module):
         de_inter_num: int = 32,
         sam_number: int = 1,
         use_local_csaf: bool = True,
+        hybrid_csaf: bool = False,
         use_gated_residual: bool = True,
         use_ycbcr_haar: bool = True,
+        zero_dc_haar: bool = False,
         gate_init_bias: float = 2.0,
     ):
         super().__init__()
         self.use_local_csaf = use_local_csaf
+        self.hybrid_csaf = hybrid_csaf
         self.use_gated_residual = use_gated_residual
         self.use_ycbcr_haar = use_ycbcr_haar
+        self.zero_dc_haar = zero_dc_haar
 
         # Backbone matching ESDNet exact key hierarchy for seamless warm-start
         self.encoder = nn.Module()
@@ -355,20 +440,25 @@ class SGPMRNet(nn.Module):
             nn.Conv2d(12, en_feature_num, kernel_size=5, stride=1, padding=2, bias=True),
             nn.ReLU(inplace=True),
         )
-        self.encoder.encoder_1 = EncoderLevel(en_feature_num, en_inter_num, 1, sam_number, use_local_csaf)
-        self.encoder.encoder_2 = EncoderLevel(2 * en_feature_num, en_inter_num, 2, sam_number, use_local_csaf)
-        self.encoder.encoder_3 = EncoderLevel(4 * en_feature_num, en_inter_num, 3, sam_number, use_local_csaf)
+        self.encoder.encoder_1 = EncoderLevel(en_feature_num, en_inter_num, 1, sam_number, use_local_csaf, hybrid_csaf)
+        self.encoder.encoder_2 = EncoderLevel(2 * en_feature_num, en_inter_num, 2, sam_number, use_local_csaf, hybrid_csaf)
+        self.encoder.encoder_3 = EncoderLevel(4 * en_feature_num, en_inter_num, 3, sam_number, use_local_csaf, hybrid_csaf)
 
         self.decoder = nn.Module()
         self.decoder.preconv_3 = ConvRelu(4 * en_feature_num, de_feature_num, 3, padding=1)
-        self.decoder.decoder_3 = DecoderLevel(de_feature_num, de_inter_num, sam_number, use_local_csaf)
+        self.decoder.decoder_3 = DecoderLevel(de_feature_num, de_inter_num, sam_number, use_local_csaf, hybrid_csaf)
         self.decoder.preconv_2 = ConvRelu(2 * en_feature_num + de_feature_num, de_feature_num, 3, padding=1)
-        self.decoder.decoder_2 = DecoderLevel(de_feature_num, de_inter_num, sam_number, use_local_csaf)
+        self.decoder.decoder_2 = DecoderLevel(de_feature_num, de_inter_num, sam_number, use_local_csaf, hybrid_csaf)
         self.decoder.preconv_1 = ConvRelu(en_feature_num + de_feature_num, de_feature_num, 3, padding=1)
-        self.decoder.decoder_1 = DecoderLevel(de_feature_num, de_inter_num, sam_number, use_local_csaf)
+        self.decoder.decoder_1 = DecoderLevel(de_feature_num, de_inter_num, sam_number, use_local_csaf, hybrid_csaf)
 
         # Physics-aware innovations
-        self.freq_refiner = YCbCrHaarRefiner(feat_ch=de_feature_num, hidden=32) if use_ycbcr_haar else None
+        haar_hidden = 48 if zero_dc_haar else 32
+        self.freq_refiner = (
+            YCbCrHaarRefiner(feat_ch=de_feature_num, hidden=haar_hidden, zero_dc=zero_dc_haar)
+            if use_ycbcr_haar
+            else None
+        )
         self.gate_head = (
             SpatialMoireGateHead(feat_ch=de_feature_num, hidden=32, init_bias=gate_init_bias)
             if use_gated_residual
@@ -394,17 +484,27 @@ class SGPMRNet(nn.Module):
 
         if self.gate_head is not None:
             gate = self.gate_head(x, base_1, dec_feat_1)
-            out_1 = torch.clamp(x + gate * delta, 0.0, 1.0)
+            out_1 = x + gate * delta
         else:
             gate = torch.ones((x.shape[0], 1, x.shape[2], x.shape[3]), device=x.device, dtype=x.dtype)
-            out_1 = torch.clamp(x + delta, 0.0, 1.0)
+            out_1 = x + delta
+
+        # CRITICAL: never clamp inside forward() during training, otherwise pixels overshooting >1.0
+        # receive zero gradient and cause unbounded highlight/white-paper bleaching on OOD documents.
+        if not self.training:
+            out_1 = torch.clamp(out_1, 0.0, 1.0)
 
         return out_1, out_2, out_3, gate
 
     def load_esdnet_pretrained(self, ckpt_path: Path, map_location: str | torch.device = "cpu") -> dict:
-        """Warm-start backbone from upstream uhdm_checkpoint.pth with full key accounting."""
+        """Warm-start from upstream uhdm_checkpoint.pth or a previous SG-PMRNet checkpoint."""
         raw = torch.load(str(ckpt_path), map_location=map_location, weights_only=False)
-        sd = raw["state_dict"] if isinstance(raw, dict) and "state_dict" in raw else raw
+        if isinstance(raw, dict) and "state_dict" in raw:
+            sd = raw["state_dict"]
+        elif isinstance(raw, dict) and "model" in raw:
+            sd = raw["model"]
+        else:
+            sd = raw
         cleaned = {(k[7:] if k.startswith("module.") else k): v for k, v in sd.items()}
         missing, unexpected = self.load_state_dict(cleaned, strict=False)
         return {
@@ -421,6 +521,9 @@ class SGPMRNetDeployWrapper(nn.Module):
         super().__init__()
         self.model = model
         self.return_gate = return_gate
+        for m in self.model.modules():
+            if isinstance(m, SpatialScaleFusion):
+                m.bake_for_deploy()
 
     def forward(self, x: torch.Tensor):
         out_1, _, _, gate = self.model(x)
@@ -432,8 +535,10 @@ class SGPMRNetDeployWrapper(nn.Module):
 def build_sg_pmrnet(
     variant: str = "base",
     use_local_csaf: bool = True,
+    hybrid_csaf: bool = False,
     use_gated_residual: bool = True,
     use_ycbcr_haar: bool = True,
+    zero_dc_haar: bool = False,
     pretrained_esdnet: Optional[Path] = None,
     device: str | torch.device = "cpu",
 ) -> SGPMRNet:
@@ -445,8 +550,10 @@ def build_sg_pmrnet(
         de_inter_num=32,
         sam_number=sam_num,
         use_local_csaf=use_local_csaf,
+        hybrid_csaf=hybrid_csaf,
         use_gated_residual=use_gated_residual,
         use_ycbcr_haar=use_ycbcr_haar,
+        zero_dc_haar=zero_dc_haar,
     ).to(device)
     if pretrained_esdnet is not None:
         info = model.load_esdnet_pretrained(Path(pretrained_esdnet), map_location=device)

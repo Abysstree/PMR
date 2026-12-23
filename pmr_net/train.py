@@ -110,20 +110,25 @@ class ModelEMA:
 
 
 def build_optimizer(model: SGPMRNet, lr: float, backbone_lr_mult: float, weight_decay: float) -> torch.optim.Optimizer:
-    """Differential learning rate: gentler LR on warm-started backbone, full LR on new physics heads."""
-    new_params, base_params = [], []
+    """Differential learning rate: gentler LR on warm-started backbone, full LR on new physics heads,
+    and zero-decay boosted LR on zero-init residual scale gates so they wake up cleanly."""
+    scale_params, new_params, base_params = [], [], []
     for name, p in model.named_parameters():
         if not p.requires_grad:
             continue
-        if any(k in name for k in ("gate_head", "freq_refiner", "local_dw")):
+        if any(k in name for k in ("local_alpha", "hf_scale", "chroma_scale")):
+            scale_params.append(p)
+        elif any(k in name for k in ("gate_head", "freq_refiner", "local_dw")):
             new_params.append(p)
         else:
             base_params.append(p)
     groups = [
-        {"params": base_params, "lr": lr * backbone_lr_mult},
-        {"params": new_params, "lr": lr},
+        {"params": base_params, "lr": lr * backbone_lr_mult, "weight_decay": weight_decay},
+        {"params": new_params, "lr": lr, "weight_decay": weight_decay},
     ]
-    return torch.optim.AdamW(groups, weight_decay=weight_decay, betas=(0.9, 0.99))
+    if scale_params:
+        groups.append({"params": scale_params, "lr": lr * 5.0, "weight_decay": 0.0})
+    return torch.optim.AdamW(groups, betas=(0.9, 0.99))
 
 
 @torch.inference_mode()
@@ -234,8 +239,17 @@ def parse_args():
     p.add_argument("--warm-start", type=Path, default=None, help="Optional pretrained uhdm_checkpoint.pth")
     p.add_argument("--resume", type=Path, default=None, help="Resume full SG-PMRNet training checkpoint")
     p.add_argument("--no-local-csaf", action="store_true")
+    p.add_argument("--hybrid-csaf", action="store_true", help="Zero-init per-channel local/global CSAF routing.")
     p.add_argument("--no-gated-residual", action="store_true")
     p.add_argument("--no-ycbcr-haar", action="store_true")
+    p.add_argument("--zero-dc-haar", action="store_true", help="Zero-DC high-freq luma + non-saddle Haar refiner.")
+    p.add_argument("--vgg-deep", action="store_true", help="Use native VGG relu1_2..relu4_3 + multi-scale out_2 VGG.")
+    p.add_argument("--fhdmi-per-epoch", type=int, default=0, help="Sample N FHDMi pairs/epoch alongside UHDM (0=all).")
+    p.add_argument("--fhdmi-val-count", type=int, default=200, help="Deterministic held-out FHDMi val slice if unified dir.")
+    p.add_argument("--warmup-epochs", type=float, default=0.0, help="Linear LR warmup epochs before cosine decay.")
+    p.add_argument("--eval-step0", action="store_true", help="Run validation before epoch 1 to verify warm-start parity.")
+    p.add_argument("--align-illum", action="store_true", help="Illumination-decoupled training (align GT lighting/WB to input).")
+    p.add_argument("--w-illum", type=float, default=0.0, help="Ultra-low-frequency coarse illumination consistency weight.")
 
     # Augmentation ablation flags
     p.add_argument("--p-clean", type=float, default=0.20)
@@ -293,15 +307,34 @@ def main():
         args.batch_size = min(args.batch_size, 4)
         args.grad_accum = 1
     else:
-        train_pairs = discover_uhdm_pairs(args.uhdm_train) + discover_fhdmi_pairs(args.fhdmi_train)
-        val_pairs = discover_uhdm_pairs(args.uhdm_val) + discover_fhdmi_pairs(args.fhdmi_val)
-        if not train_pairs:
+        uhdm_tr = discover_uhdm_pairs(args.uhdm_train)
+        fhdmi_tr = discover_fhdmi_pairs(
+            args.fhdmi_train,
+            split="train" if (args.fhdmi_val is None or args.fhdmi_val == args.fhdmi_train) else "all",
+            val_count=args.fhdmi_val_count,
+        )
+        uhdm_va = discover_uhdm_pairs(args.uhdm_val)
+        fhdmi_va = discover_fhdmi_pairs(
+            args.fhdmi_val,
+            split="val" if (args.fhdmi_val is not None and args.fhdmi_val == args.fhdmi_train) else "all",
+            val_count=args.fhdmi_val_count,
+        )
+        if uhdm_tr and fhdmi_tr and args.fhdmi_per_epoch > 0:
+            primary_tr, aux_tr = uhdm_tr, fhdmi_tr
+        else:
+            primary_tr, aux_tr = uhdm_tr + fhdmi_tr, []
+        val_pairs = uhdm_va if uhdm_va else fhdmi_va
+        if not primary_tr:
             raise FileNotFoundError(
                 "No training pairs found. Pass --uhdm-train and/or --fhdmi-train (or use --smoke to verify pipeline)."
             )
-        print(f"Discovered {len(train_pairs)} training pairs and {len(val_pairs)} validation pairs.")
+        print(
+            f"Discovered UHDM train={len(uhdm_tr)}, FHDMi train={len(fhdmi_tr)} "
+            f"(aux_per_epoch={args.fhdmi_per_epoch if aux_tr else len(fhdmi_tr)}) | "
+            f"UHDM val={len(uhdm_va)}, FHDMi val={len(fhdmi_va)}."
+        )
         train_ds = DemoireTrainDataset(
-            train_pairs,
+            primary_tr,
             crop_size=args.crop_size,
             mode="train",
             p_clean=args.p_clean,
@@ -309,10 +342,18 @@ def main():
             p_compress=args.p_compress,
             p_photo=args.p_photo,
             scale_range=(args.scale_min, args.scale_max),
+            aux_pairs=aux_tr,
+            aux_per_epoch=args.fhdmi_per_epoch,
+            align_illum=args.align_illum,
         )
         val_ds = (
-            DemoireTrainDataset(val_pairs, mode="val", val_max_edge=args.val_max_edge)
+            DemoireTrainDataset(val_pairs, mode="val", val_max_edge=args.val_max_edge, align_illum=args.align_illum)
             if val_pairs
+            else None
+        )
+        fhdmi_val_ds = (
+            DemoireTrainDataset(fhdmi_va, mode="val", val_max_edge=args.val_max_edge, align_illum=args.align_illum)
+            if (uhdm_va and fhdmi_va)
             else None
         )
 
@@ -331,37 +372,70 @@ def main():
         else None
     )
 
+    if args.smoke:
+        fhdmi_val_ds = None
+    fhdmi_val_loader = (
+        DataLoader(fhdmi_val_ds, batch_size=1, shuffle=False, num_workers=min(2, args.workers), pin_memory=(device.type == "cuda"))
+        if fhdmi_val_ds is not None
+        else None
+    )
+
     model = build_sg_pmrnet(
         variant=args.variant,
-        use_local_csaf=not args.no_local_csaf,
+        use_local_csaf=(not args.no_local_csaf) or args.hybrid_csaf,
+        hybrid_csaf=args.hybrid_csaf,
         use_gated_residual=not args.no_gated_residual,
         use_ycbcr_haar=not args.no_ycbcr_haar,
+        zero_dc_haar=args.zero_dc_haar,
         pretrained_esdnet=args.warm_start,
         device=device,
     )
     n_params = sum(p.numel() for p in model.parameters())
     print(
         f"SG-PMRNet ({args.variant}) | params={n_params:,} ({n_params/1e6:.2f}M) | "
-        f"local_csaf={not args.no_local_csaf} gated={not args.no_gated_residual} haar={not args.no_ycbcr_haar} | "
+        f"local_csaf={(not args.no_local_csaf) or args.hybrid_csaf} hybrid_csaf={args.hybrid_csaf} "
+        f"gated={not args.no_gated_residual} haar={not args.no_ycbcr_haar} zero_dc={args.zero_dc_haar} | "
         f"bf16={use_bf16}"
     )
 
     ema = ModelEMA(model, decay=0.999)
     backbone_mult = args.backbone_lr_mult if args.warm_start is not None else 1.0
     optimizer = build_optimizer(model, lr=args.lr, backbone_lr_mult=backbone_mult, weight_decay=args.weight_decay)
-    scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=max(1, args.epochs), eta_min=1e-6)
+    steps_per_epoch = max(1, math.ceil(len(train_loader) / max(1, args.grad_accum)))
+    total_opt_steps = max(1, steps_per_epoch * args.epochs)
+    warmup_steps = int(round(args.warmup_epochs * steps_per_epoch))
+    min_lr_ratio = 2e-6 / max(args.lr, 1e-8)
+
+    if warmup_steps > 0:
+        def _lr_lambda(cur_step: int) -> float:
+            if cur_step < warmup_steps:
+                return 0.05 + 0.95 * (cur_step / max(1, warmup_steps))
+            prog = (cur_step - warmup_steps) / max(1, total_opt_steps - warmup_steps)
+            prog = min(1.0, max(0.0, prog))
+            return min_lr_ratio + 0.5 * (1.0 - min_lr_ratio) * (1.0 + math.cos(math.pi * prog))
+
+        scheduler = torch.optim.lr_scheduler.LambdaLR(optimizer, lr_lambda=_lr_lambda)
+        step_sched_per_opt = True
+    else:
+        scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=max(1, args.epochs), eta_min=1e-6)
+        step_sched_per_opt = False
+
     criterion = SGPMRLoss(
         w_charb=args.w_charb,
         w_haar=args.w_haar,
         w_vgg=args.w_vgg,
         w_gate=args.w_gate,
         w_identity=args.w_identity,
+        w_illum=args.w_illum,
         use_vgg=(not args.no_vgg),
+        vgg_layers=(3, 8, 15, 22) if args.vgg_deep else (3, 8, 15),
+        multi_scale_vgg=args.vgg_deep,
     ).to(device)
 
     start_epoch = 1
     global_step = 0
     best_score = -1.0
+    best_psnr = -1.0
 
     if args.resume is not None and args.resume.is_file():
         ck = torch.load(str(args.resume), map_location=device, weights_only=False)
@@ -382,10 +456,29 @@ def main():
     )
 
     log_path = exp_dir / "metrics.jsonl"
+    if args.eval_step0 and start_epoch == 1 and val_loader is not None:
+        v0 = evaluate(
+            ema.ema,
+            val_loader,
+            device=device,
+            use_bf16=use_bf16,
+            max_batches=args.val_max_batches,
+            save_visual_dir=None,
+            epoch_tag="ep000",
+        )
+        rec0 = {"epoch": 0, "val": v0}
+        if fhdmi_val_loader is not None:
+            rec0["fhdmi_val"] = evaluate(
+                ema.ema, fhdmi_val_loader, device=device, use_bf16=use_bf16, max_batches=min(100, args.val_max_batches)
+            )
+        with log_path.open("a", encoding="utf-8") as f:
+            f.write(json.dumps(rec0) + "\n")
+        print("Step-0 warm-start:", json.dumps(rec0), flush=True)
+
     for epoch in range(start_epoch, args.epochs + 1):
         model.train()
         optimizer.zero_grad(set_to_none=True)
-        running = {"total": 0.0, "rec": 0.0, "haar": 0.0, "vgg": 0.0, "gate": 0.0, "id": 0.0}
+        running = {"total": 0.0, "rec": 0.0, "haar": 0.0, "vgg": 0.0, "gate": 0.0, "id": 0.0, "illum": 0.0}
         t0 = time.perf_counter()
 
         pbar = tqdm(train_loader, desc=f"Epoch {epoch:03d}/{args.epochs:03d}", leave=False)
@@ -406,17 +499,20 @@ def main():
                 optimizer.step()
                 optimizer.zero_grad(set_to_none=True)
                 global_step += 1
+                if step_sched_per_opt:
+                    scheduler.step()
                 ema.update(model, global_step)
 
             for k in running:
                 running[k] += stats[k]
             pbar.set_postfix(loss=f"{stats['total']:.4f}", id=f"{stats['id']:.4f}", g=f"{stats['gate']:.3f}")
 
-        scheduler.step()
+        if not step_sched_per_opt:
+            scheduler.step()
         avg = {k: round(v / max(1, len(train_loader)), 5) for k, v in running.items()}
         rec = {
             "epoch": epoch,
-            "lr": round(optimizer.param_groups[-1]["lr"], 7),
+            "lr": round(optimizer.param_groups[min(1, len(optimizer.param_groups) - 1)]["lr"], 7),
             "epoch_s": round(time.perf_counter() - t0, 1),
             "train": avg,
         }
@@ -432,8 +528,19 @@ def main():
                 epoch_tag=f"ep{epoch:03d}",
             )
             rec["val"] = val_metrics
-            # Composite score balances real moiré PSNR with clean-image preservation (capped at 45 dB bonus)
-            score = val_metrics["val_psnr"] + 0.15 * min(val_metrics["clean_psnr"], 45.0)
+            if fhdmi_val_loader is not None:
+                rec["fhdmi_val"] = evaluate(
+                    ema.ema,
+                    fhdmi_val_loader,
+                    device=device,
+                    use_bf16=use_bf16,
+                    max_batches=min(100, args.val_max_batches),
+                )
+            if val_metrics["val_psnr"] > best_psnr:
+                best_psnr = val_metrics["val_psnr"]
+                torch.save({"epoch": epoch, "model": ema.ema.state_dict(), "val": val_metrics}, ckpt_dir / "best_psnr_ema.pth")
+            # Composite score balances real moiré PSNR with clean-image preservation (capped at 40 dB bonus)
+            score = val_metrics["val_psnr"] + 0.08 * min(val_metrics["clean_psnr"], 40.0)
             if score > best_score:
                 best_score = score
                 torch.save({"epoch": epoch, "model": ema.ema.state_dict(), "val": val_metrics}, ckpt_dir / "best_ema.pth")

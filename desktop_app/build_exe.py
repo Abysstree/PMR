@@ -47,7 +47,8 @@ def generate_app_icon(ico_path: Path):
 def main():
     parser = argparse.ArgumentParser(description="Build standalone Windows PMRStudio.exe bundle.")
     parser.add_argument("--src-dir", type=Path, default=Path(__file__).resolve().parent)
-    parser.add_argument("--model", type=Path, required=True, help="Path to esdnet_fp16.onnx")
+    parser.add_argument("--model", type=Path, required=True, help="Primary ONNX model path (e.g. pmrnet_v3_fp16.onnx)")
+    parser.add_argument("--extra-models", type=Path, nargs="*", default=[], help="Optional extra ONNX models bundled into models/")
     parser.add_argument("--out-dir", type=Path, required=True, help="Output directory (will create PMRStudio/ inside)")
     parser.add_argument("--work-dir", type=Path, default=Path.home() / ".cache" / "pmr_studio_build")
     args = parser.parse_args()
@@ -117,9 +118,14 @@ def main():
     subprocess.run(cmd, check=True)
 
     bundle = dist_dir / "PMRStudio"
-    # Place model & portable FFmpeg cleanly alongside PMRStudio.exe
+    # Place models & portable FFmpeg cleanly alongside PMRStudio.exe
     (bundle / "models").mkdir(exist_ok=True)
     shutil.copy2(model_path, bundle / "models" / model_path.name)
+    for extra in args.extra_models:
+        ep = extra.resolve()
+        if not ep.is_file():
+            raise FileNotFoundError(f"Extra ONNX model not found: {ep}")
+        shutil.copy2(ep, bundle / "models" / ep.name)
     (bundle / "bin").mkdir(exist_ok=True)
     shutil.copy2(ffmpeg_src, bundle / "bin" / "ffmpeg.exe")
 
