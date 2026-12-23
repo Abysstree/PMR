@@ -1,81 +1,136 @@
-# Photo Moiré Removal (`PMR`)
+<div align="center">
 
-A reproducible **computational imaging & deployment project** for real-world photo demoiréing built on top of **UHDM / ESDNet** (`ECCV 2022`). Rather than just running an upstream script, this project diagnoses **cross-device 18MP DSLR failure modes**, introduces **zero-training physics-aware inference modules**, ships a **5.6×–20× faster TensorRT FP16 deployment pipeline**, and provides an **interactive Gradio 6 demo & offline gallery**.
+# Photo & Video Moiré Removal (`PMR`)
 
-| Red Gradient Music UI + Lyrics | Dark Music UI (Concentric Waves) | Light-Mode Academic Paper |
+### Self-trained dual-engine neural demoiréing & standalone Windows DX12 desktop studio.
+
+Erase screen-capture moiré stripes, LCD pixel grids, and camera veiling glare on **18MP DSLR photos** and **1080p/4K handheld game recordings** — locally on your own GPU or CPU.
+
+[Download PMR Studio v0.2.0](https://github.com/Abysstree/PMR/releases/tag/v0.2.0) · [Visual Showcase](#1-cross-device-18mp-real-world-results-canon-eos-100d) · [Dual-Engine Models](#2-self-trained-dual-engine-models-pmrnet-v3--id-pmrnet-v4) · [Benchmarks](#3-benchmarks--deployment) · [Quick Start](#5-quick-start)
+
+<p>
+  <strong>🇬🇧 English</strong> · <a href="docs/readme/README_CN.md">🇨🇳 简体中文</a>
+</p>
+
+<p>
+  <a href="https://github.com/Abysstree/PMR/releases/tag/v0.2.0"><img src="https://img.shields.io/badge/release-v0.2.0-3b82f6?style=flat-square" alt="Release v0.2.0"></a>
+  <img src="https://img.shields.io/badge/platform-Windows%20DX12%20%7C%20Linux%20CUDA-0f172a?style=flat-square" alt="Platform">
+  <img src="https://img.shields.io/badge/runtime-DirectML%20%7C%20TensorRT%20FP16%20%7C%20CPU-10b981?style=flat-square" alt="Runtime">
+  <a href="baselines/UHDM/LICENSE.md"><img src="https://img.shields.io/badge/license-Apache--2.0-64748b?style=flat-square" alt="License"></a>
+</p>
+
+</div>
+
+---
+
+| Red Gradient Music UI (`PMRNet v3`) | Dark Music UI (`PMRNet v3`) | Light Academic Paper (`ID-PMRNet v4`) |
 | :---: | :---: | :---: |
 | ![Red UI wipe](assets/showcase/ui_02_02_wipe.gif) | ![Dark UI wipe](assets/showcase/ui_01_01_wipe.gif) | ![Paper wipe](assets/showcase/text_04_01_wipe.gif) |
 
-| Stylized 2D Cutscene Clouds | Erlang Shen (Close-Up Portrait) | Zhu Bajie (Snowy Mountain) |
+| Stylized 2D Cutscene (`PMRNet v3`) | Erlang Shen Close-Up (`PMRNet v3`) | Zhu Bajie Snowy Mountain (`PMRNet v3`) |
 | :---: | :---: | :---: |
 | ![Game cloud wipe](assets/showcase/game_01_01_wipe.gif) | ![Erlang Shen wipe](assets/showcase/game_02_02_wipe.gif) | ![Zhu Bajie wipe](assets/showcase/game_06_02_wipe.gif) |
 
-### What We Built Beyond Upstream ESDNet
+---
 
-> **Transparency on scope:** The core neural backbone and pretrained weights are the unmodified official **ESDNet base** (`5.93M` params, Yu et al., ECCV 2022). All engineering, physical analysis, inference modules, and deployment optimizations below are built on top of it:
+## PMR Studio v0.2.0 — Standalone Desktop App (Windows x64)
 
-- **Cross-Device 18MP DSLR Evaluation:** Self-captured and standardized **69 handheld Canon EOS 100D (`5184×3456`)** screen photos (`samples/manifest.csv`) to stress-test smartphone-trained weights out-of-domain, uncovering **3 concrete failure modes** (coarse 6–12 px LCD pixel grids, 91.7% cross-camera highlight clipping, and starry-sky high-frequency over-smoothing).
-- **Zero-Training Physics-Aware Inference (`baselines/UHDM/physics_ops.py`):**
-  - *FFT Grid Scale Router (`--auto-scale`):* Measures dominant LCD pixel pitch via 2D FFT and applies Nyquist-guided scaling to erase `6–12 px` close-up grids that break baseline ESDNet (`game_u03_04`, `game_u05_01`, `game_u06_01`) while running **~15× faster**.
-  - *ISP Tone Anchor (`--tone-anchor`):* Decouples local moiré removal from cross-camera exposure/white-balance drift, dropping document highlight clipping from **`91.7%` → `0.0%`**.
-  - *Local 2D STFT Spectral-Peak Gate (`--spectral-gate`):* Applies overlapping `256×256` Hann-windowed STFT gating on luminance residuals (`Y`) while keeping ESDNet chrominance cleaning—recovering Milky Way stars (**HF RMS `9.0` → `37.4`**) without global-FFT edge ringing.
-- **ONNX & TensorRT 10.16 Deployment (`deploy/`):** Exported dynamic-resolution ONNX (`93.4 dB` parity, pruning training-only heads) and benchmarked **7 isolated GPU backends** on RTX 5070 Ti: **TensorRT FP16** hits **37.9 fps @ 1080p**, **10.2 fps @ 4K (`5.6×` speedup)**, and **4.7 fps @ 18MP (`~20×` speedup, `64%` lower VRAM: `15.9 GB → 5.77 GB`, `72.9 dB` lossless)**—alongside an empirical diagnosis of why naive INT8 PTQ degrades both fidelity (`25.6 dB`) and latency (`3.3×` slower than FP16).
-- **Modernized Tooling & Interactive Demo:** Fixed portrait EXIF rotation and 18MP FP32 OOM (`demo_test.py` + `metrics.jsonl`), built a local **Gradio 6 interactive slider + 1:1 crop viewer** (`app.py`), delta-optimized wipe-GIF / zoom-collage tools (`scripts/make_visuals.py`), and an offline HTML gallery (`gallery/index.html`).
+No Python, CUDA, or command line required. Download [`PMRStudio-v0.2.0-win64.zip`](https://github.com/Abysstree/PMR/releases/tag/v0.2.0), unzip, and run `PMRStudio.exe` directly on **any NVIDIA, AMD, or Intel DX12 GPU** (with automatic FP16 CPU fallback).
+
+![PMR Studio v0.2.0 Photo Processing UI](assets/showcase/pmr_studio_v02_photo.png)
+
+- **Dual Built-In Self-Trained Engines:** Switch live between **`Clear v3` (`PMRNet v3`)** for crisp, punchy screen-capture clarity and **`Faithful v4` (`ID-PMRNet v4`)** for illumination-decoupled, halo-free document & starry-sky fidelity.
+- **Native `1.0×` Uncompressed Default + Automatic Lossless Tiling:** Processes photos and videos at full native resolution by default (`0.75×` / `0.65×` strictly user opt-in for coarse macro grids); 18MP DSLR images (`>2560 px`) automatically tile seamlessly at `2048 px` with `128 px` feathered overlap.
+- **Screen-Capture Finish & Manual Grading:** Interactive before/after wipe slider, 4-corner perspective screen rectification, manual **Exposure / Contrast / Warmth / Dehaze / FidelityFX CAS Sharpness / Vibrance** sliders, and 4 one-click look filters (**Standard**, **Esports HD**, halo-free **Doc White**, **Soft Cinema**).
+- **Hardware-Accelerated Video Demoiréing:** Bundled portable FFmpeg (`NVENC H.264` with `libx264` fallback), motion-gated temporal stabilization, original FPS & audio pass-through, and optional side-by-side comparison export.
+- **Frameless Win11 Glass UI:** Four selectable ambient themes (**Dusk Fjord** default, **Midnight Vinyl**, **Mist Porcelain**, **Win11 Acrylic**).
 
 ---
 
-## 1. Why Photo Moiré Happens
+## 1. Cross-Device 18MP Real-World Results (Canon EOS 100D)
 
-When photographing a digital display, two coupled physical processes degrade the captured image ($M = F(R * S)$, following Yu et al., ECCV 2022):
-
-1. **Local Frequency Aliasing ($S$):** Slight geometric misalignment between the display's discrete RGB subpixel grid and the camera sensor's Bayer Color Filter Array (CFA) creates spatially periodic channel-imbalanced energy shifts—manifesting as colorful stripes, concentric ripples, or mesh patterns. Counterintuitively, **low-frequency flat regions** (solid UI backgrounds, snow, white paper) emit continuous high-frequency subpixel grids and therefore suffer the strongest large-scale moiré.
-2. **Global ISP Nonlinearity ($F$):** Corrupted raw signals and ambient lighting further perturb auto-exposure, auto white balance, demosaicing, and global tone mapping. Traditional ISP pipelines struggle because moiré scale, orientation, and color phase vary dramatically with camera–screen distance, tilt angle, display type, and sensor pitch.
-
----
-
-## 2. Pipeline Overview
-
-![Pipeline Overview](assets/showcase/pipeline.svg)
-
----
-
-## 3. Cross-Device 18MP Real-World Results (Canon EOS 100D)
-
-Although the official `uhdm_checkpoint.pth` was trained exclusively on 4K **smartphone** captures (3 phones × 3 monitors), we evaluated it zero-shot on a self-captured handheld **Canon EOS 100D DSLR** dataset (69 full-resolution `5184×3456` / `3456×5184` captures across text, UI, photography, and 3D/2D game scenes).
+Every showcase below comes from our self-captured handheld **Canon EOS 100D DSLR (`5184×3456` / `3456×5184`)** out-of-domain stress-test suite (`samples/manifest.csv`), processed with our self-trained **`PMRNet v3`** and **`ID-PMRNet v4`** engines.
 
 ### Highlight Zoom-Inset Comparisons
 
-| Music UI (Red Gradient + Lyrics) | Game UI (Scroll Ink Illustration + Calligraphy) |
+| Music UI — Red Gradient + Lyrics (`PMRNet v3`) | Game UI — Scroll Ink & Calligraphy (`PMRNet v3`) |
 | :---: | :---: |
 | ![ui_02_02](assets/showcase/ui_02_02_collage.jpg) | ![ui_03_01](assets/showcase/ui_03_01_collage.jpg) |
 
-| Stylized 2D Clouds | Academic Paper (Light Mode) |
+| Stylized 2D Clouds (`PMRNet v3`) | Academic Paper — Uniform Zero-Halo White (`ID-PMRNet v4`) |
 | :---: | :---: |
 | ![game_01_01](assets/showcase/game_01_01_collage.jpg) | ![text_04_01](assets/showcase/text_04_01_collage.jpg) |
 
-| Destined One — Snowy Temple (`FFT Auto-Scale 0.33x`) | Destined One & Kang-Jin Loong (`FFT Auto-Scale 0.46x`) |
+| Destined One — Snowy Temple (`PMRNet v3`) | Destined One & Kang-Jin Loong (`PMRNet v3`) |
 | :---: | :---: |
 | ![game_u05_01](assets/showcase/game_u05_01_collage.jpg) | ![game_u06_01](assets/showcase/game_u06_01_collage.jpg) |
 
-| Brick Architecture (Grid & Color Aliasing) | Honest Limitation: Milky Way Star Smoothing |
+| Brick Architecture (`PMRNet v3`) | Milky Way Night Sky — Full Star Preservation (`ID-PMRNet v4`) |
 | :---: | :---: |
-| ![game_u01_01](assets/showcase/game_u01_01_collage.jpg) | ![photo_03_02](assets/showcase/photo_03_02_limitation_collage.jpg) |
+| ![game_u01_01](assets/showcase/game_u01_01_collage.jpg) | ![photo_03_02](assets/showcase/photo_03_02_v4_collage.jpg) |
 
 ---
 
-## 4. Failure Diagnosis & Zero-Training Physics-Aware Modules
+## 2. Self-Trained Dual-Engine Models (`PMRNet v3` & `ID-PMRNet v4`)
 
-Manual inspection of all 69 DSLR outputs revealed **three recurring out-of-domain failure modes** when transferring smartphone-trained ESDNet to handheld DSLR photography, each addressed by an optional module in `baselines/UHDM/physics_ops.py`:
+Starting from ECCV 2022 **ESDNet (`5.93M`)**, we diagnosed real-world cross-device, cross-scale (4K + 1080p), compression, clean-image over-smoothing, and 18MP text-halo failures, and engineered two complementary **`6.08M`** models (`pmr_net/`):
 
-1. **Ultra-Close Physical LCD Grid (`--auto-scale`)**
-   - *Failure:* On close-up screen captures (`game_u03_04`), the physical LCD pixel pitch reaches **`11.9 px`**—outside ESDNet's fixed `1×/2×/4×` pyramid training scale—leaving raw pixel dots intact.
-   - *Fix:* A 2D FFT estimates the dominant grid period; when `period >= 4.5 px`, the image is scaled toward ESDNet's optimal ~`2.8 px` band before inference (by Nyquist sampling, frequencies above `1 / period` are subpixel-gap artifacts, not true display content). This drops residual grid prominence from `3.30` (baseline) to **`1.48`** while running **~15× faster (`0.050 s`)**.
-2. **Cross-Camera Exposure / Color Shift (`--tone-anchor 0.0..1.0`)**
-   - *Failure:* End-to-end sRGB training couples local moiré removal ($S^{-1}$) with the training smartphones' auto-exposure/WB curve ($F^{-1}$). On an underexposed Canon document photo (`text_03_01`), baseline ESDNet clips **91.7%** of pixels to white (`mean 126.7 -> 249.0`) and darkens red UI gradients (`ui_02_02`, `82.1 -> 66.8`).
-   - *Fix:* Anchoring the ultra-low-frequency luminance/color envelope back to the input camera ISP keeps moiré removal intact while reducing highlight clipping to **`0.00%`**.
-3. **Aperiodic High-Frequency Over-Smoothing (`--spectral-gate`)**
-   - *Failure:* In starry-sky scenes (`photo_03_02`), ESDNet suppresses dense pinpoint stars (`HF RMS 42.3 -> 9.0`).
-   - *Fix:* Keeping ESDNet's full `Cb/Cr` chrominance cleaning while applying **overlapping Hann-windowed local 2D STFT (`256×256`) spectral-peak gating** to the luminance residual (`Y_in - Y_esd`) removes periodic and perspective-chirped moiré while preserving sparkling stars (`HF RMS 37.4`) without global-FFT edge ringing. *(Trade-off: on tilted blank white paper with uniform high-frequency subpixel mesh, fixed-threshold STFT can retain faint paper grain—motivating future learned local spectral-spatial gating.)*
+- **Architectural Upgrades (`pmr_net/model.py`):**
+  - *Zero-Init `HybridCSAF`:* Blends global and `8×8` local multi-scale context (`ctx_g + tanh(local_alpha) * (ctx_l - ctx_g)`) with zero step-0 warm-start drop, folded at export via `bake_for_deploy()` to eliminate FP16 `Tanh` warnings across DirectML GPU and CPU.
+  - *`Zero-DC Haar` Frequency Refinement:* Refines high-frequency luminance/chroma subbands (`dy_ll = 0`) so fine 1–2 px UI typography stays razor-sharp without global illumination drift.
+  - *Training-Time Gradient Fix:* Removed mid-training `torch.clamp` highlight gradient killing and replaced upstream `224×224` downscaled VGG with native-resolution 3-scale VGG16 perceptual supervision.
+- **`PMRNet v3` (Joint UHDM 4K + FHDMi 1080p, `pmrnet_v3_fp16.onnx`):**
+  - Jointly trained at `768×768` across UHDM (4,500 4K pairs) and FHDMi (9,782 1080p pairs) with YUV420p/DCT video compression simulation and Clean-Identity regularization.
+  - Excels on **games, UI, and handheld screen recordings**: beats Baseline ESDNet by **`+1.29 dB` / `-19.4%` LPIPS** on raw FHDMi 1080p, wins unbiased exposure-aligned SSIM & LPIPS on both UHDM and FHDMi, and lifts Clean-Identity fidelity by **`+5.0–6.2 dB`**.
+- **`ID-PMRNet v4` (Illumination-Decoupled, `id_pmrnet_fp16.onnx`):**
+  - Fine-tuned against Retinex per-channel affine + ultra-coarse `3×3` smooth optical-vignette aligned targets with a `128 px` coarse illumination consistency constraint (`--align-illum --w-illum 0.60`).
+  - Slashes 18MP document local white-halo nonuniformity by **4.7×** (`+0.1240 → +0.0263`, **2.1× smoother than Baseline ESDNet**), jumps Clean-Identity fidelity to **`31.04 dB` (4K) / `36.19 dB` (1080p)**, and preserves full Milky Way star brightness (`photo_03_02`).
+- **Active Research Track — `PMRNet-v5` (In Progress):**
+  - Next-generation **4-level PixelUnshuffle U-Net (`10.05M` params, `1.13T` 4K MACs — half of ESDNet)** combining Multi-Shape Anisotropic Strip Blocks (`MSAMB`), $O(HW)$ global `MDTA` + row/col axial bottleneck, Bayer Green-Haar detail highway, and an explicit physics-decoupled global tone head for single-model $\alpha \in [0,1]$ control and UHDM/FHDMi SOTA targeting.
+
+---
+
+## 3. Benchmarks & Deployment
+
+### Model Quality Comparison (Self-Trained `v3` & `v4` vs. Baseline ESDNet)
+
+Evaluated on UHDM Test (`1920p` subset), FHDMi Held-Out Val (`1080p`, 200 imgs), Unbiased Global-Exposure-Aligned evaluation (50 UHDM / 50 FHDMi), and native 18MP Canon DSLR `text_04_01` halo delta:
+
+| Model (`Params`) | Raw FHDMi PSNR / SSIM / LPIPS | Aligned UHDM PSNR / SSIM / LPIPS | Aligned FHDMi PSNR / SSIM / LPIPS | Clean-ID (4K / 1080p) | 18MP `text_04_01` Halo Δ ↓ |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| Baseline ESDNet (`5.93M`) | `19.52` / `0.7636` / `0.1972` | **`24.81`** / `0.8212` / `0.1328` | `21.50` / `0.7711` / `0.1818` | `22.99` / `22.44 dB` | `+0.0563` |
+| **`PMRNet v3`** (`6.08M`, default) | **`20.81`** / **`0.7844`** / **`0.1590`** | `24.76` / **`0.8227`** / **`0.1301`** | **`22.14`** / **`0.7832`** / **`0.1534`** | `28.00` / `28.61 dB` | `+0.1240` |
+| **`ID-PMRNet v4`** (`6.08M`, faithful) | `18.35`* / `0.7627` / `0.1743` | `24.51` / `0.8180` / `0.1361` | `21.62` / `0.7782` / `0.1610` | **`31.04`** / **`36.19 dB`** | **`+0.0263` (4.7× ↓)** |
+
+*\*`ID-PMRNet v4` intentionally preserves input camera exposure instead of mimicking smartphone ISP brightening, so raw unaligned pixel PSNR reflects exposure offset while aligned demoiréing and Clean-ID excel.*
+
+### 7-Backend GPU Deployment Benchmark (RTX 5070 Ti 16 GB, CUDA 12.8)
+
+Measured in isolated subprocesses (`PyTorch 2.11.0+cu128`, `ONNX Runtime 1.24.4`, `TensorRT 10.16.1.11`):
+
+| Backend | Artifact Size | 1080p (`1920×1088`) | 4K (`3840×2176`) | 18MP (`5184×3456`) | Peak VRAM (4K / 18MP) | 4K Fidelity vs PT FP32 |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| PyTorch FP32 | `22.79 MB` | `133.2 ms` (`7.5 fps`) | `550.4 ms` (`1.8 fps`) | OOM (`>16 GB`) | `11.07 GB` / — | Reference |
+| PyTorch FP16 | `22.79 MB` | `78.9 ms` (`12.7 fps`) | `326.8 ms` (`3.1 fps`) | `4246 ms` (`0.2 fps`, spill) | `8.58 GB` / `15.89 GB` | `78.19 dB` |
+| ONNX Runtime CUDA (FP32) | `22.79 MB` | `146.3 ms` (`6.8 fps`) | `1035.2 ms` (`1.0 fps`, spill) | OOM (`>16 GB`) | `15.89 GB` / — | `94.43 dB` |
+| TensorRT FP32 | `25.99 MB` | `55.6 ms` (`18.0 fps`) | `206.1 ms` (`4.8 fps`) | — *(4K profile)* | `5.19 GB` / — | `93.60 dB` |
+| **TensorRT FP16** | **`15.70 MB`** | **`26.4 ms` (`37.9 fps`, 5.0×)** | **`98.3 ms` (`10.2 fps`, 5.6×)** | **`213.6 ms` (`4.7 fps`, ~20×)** | **`5.45 GB` / `5.77 GB`** | **`72.94 dB` (lossless)** |
+| **TensorRT BF16** | `15.78 MB` | `28.5 ms` (`35.1 fps`, 4.7×) | **`93.8 ms` (`10.7 fps`, 5.9×)** | **`203.9 ms` (`4.9 fps`, ~21×)** | `5.58 GB` / `5.90 GB` | `56.91 dB` (lossless) |
+| TensorRT INT8 (PTQ) | `19.86 MB` | `60.5 ms` (`16.5 fps`) | `327.0 ms` (`3.1 fps`) | `750.6 ms` (`1.3 fps`) | `6.69 GB` / `7.01 GB` | `25.59 dB` *(degraded)* |
+
+![Backend Fidelity Strip](assets/showcase/backend_fidelity_1080p.jpg)
+
+---
+
+## 4. Pipeline Overview & Zero-Training Physics Modules
+
+![Pipeline Overview](assets/showcase/pipeline.svg)
+
+Alongside our trained models, `baselines/UHDM/physics_ops.py` provides zero-training physics-aware operators for extreme out-of-domain captures:
+
+1. **FFT Grid Scale Router (`--auto-scale`):** Estimates dominant LCD pixel pitch via 2D FFT; when macro pitch reaches `6–12 px` (`game_u03_04`), scales to the network's Nyquist-optimal band (`~2.8 px`), dropping grid prominence from `3.30 → 1.48` at **~15× faster** speed.
+2. **ISP Tone Anchor (`--tone-anchor 0..1`):** Anchors ultra-low-frequency luminance/color envelopes back to camera exposure, dropping cross-camera highlight clipping on underexposed documents (`text_03_01`) from **`91.7% → 0.0%`**.
+3. **Local 2D STFT Spectral-Peak Gate (`--spectral-gate`):** Overlapping `256×256` Hann-windowed luminance STFT gating preserves pinpoint Milky Way stars (`HF RMS 9.0 → 37.4`) without global-FFT ringing.
 
 | Scale-Adaptive (`0.25x`) + Tone Anchor (`game_u03_04`) | ISP Tone Anchor (`text_03_01`) | Local 2D STFT Gate (`photo_03_02`) |
 | :---: | :---: | :---: |
@@ -83,126 +138,65 @@ Manual inspection of all 69 DSLR outputs revealed **three recurring out-of-domai
 
 ---
 
-## 5. Inference & Deployment Benchmark (RTX 5070 Ti 16 GB, CUDA 12.8)
+## 5. Quick Start
 
-Measured in isolated subprocesses (5× warm-up, 15× CUDA-synchronized runs at 1080p/4K; 2× warm-up, 5× runs at 18MP; PyTorch `2.11.0+cu128`, ONNX Runtime `1.24.4`, TensorRT `10.16.1.11`):
+### Option A: Windows Desktop App (Recommended for End Users)
 
-| Backend | Size | 1080p (`1920×1088`) | 4K (`3840×2176`) | 18MP (`5184×3456`) | Peak GPU Mem (4K / 18MP) | 4K Fidelity vs PT FP32 |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| PyTorch FP32 | `22.79 MB` | `133.2 ms` (`7.5 fps`) | `550.4 ms` (`1.8 fps`) | OOM (`>16 GB`) | `11.07 GB` / — | Reference |
-| PyTorch FP16 | `22.79 MB` | `78.9 ms` (`12.7 fps`) | `326.8 ms` (`3.1 fps`) | `4246 ms` (`0.2 fps`, sysmem spill) | `8.58 GB` / `15.89 GB` | `78.19 dB` |
-| ONNX Runtime CUDA (FP32) | `22.79 MB` | `146.3 ms` (`6.8 fps`) | `1035.2 ms` (`1.0 fps`, spill) | OOM (`>16 GB`) | `15.89 GB` / — | `94.43 dB` |
-| TensorRT FP32 | `25.99 MB` | `55.6 ms` (`18.0 fps`) | `206.1 ms` (`4.8 fps`) | — *(4K profile)* | `5.19 GB` / — | `93.60 dB` |
-| **TensorRT FP16** | **`15.70 MB`** | **`26.4 ms` (`37.9 fps`, 5.0×)** | **`98.3 ms` (`10.2 fps`, 5.6×)** | **`213.6 ms` (`4.7 fps`, ~20×)** | **`5.45 GB` / `5.77 GB`** | **`72.94 dB` (lossless)** |
-| **TensorRT BF16** | `15.78 MB` | `28.5 ms` (`35.1 fps`, 4.7×) | **`93.8 ms` (`10.7 fps`, 5.9×)** | **`203.9 ms` (`4.9 fps`, ~21×)** | `5.58 GB` / `5.90 GB` | `56.91 dB` (lossless) |
-| TensorRT INT8 (PTQ, 24 real imgs) | `19.86 MB` | `60.5 ms` (`16.5 fps`) | `327.0 ms` (`3.1 fps`) | `750.6 ms` (`1.3 fps`) | `6.69 GB` / `7.01 GB` | `25.59 dB` *(degraded)* |
+Download [`PMRStudio-v0.2.0-win64.zip`](https://github.com/Abysstree/PMR/releases/tag/v0.2.0), extract anywhere, and double-click `PMRStudio.exe`.
 
-![Backend Fidelity Strip](assets/showcase/backend_fidelity_1080p.jpg)
-
-**Deployment Engineering Takeaways:**
-- **TensorRT FP16 is Pareto-optimal:** achieves **real-time 1080p (`37.9 fps`)**, **10.2 fps at 4K (`5.6×` over PyTorch FP32 / `3.3×` over PyTorch FP16)**, and **4.7 fps at native 18MP** while cutting 18MP GPU memory by **64%** (`15.89 GB -> 5.77 GB`) and shrinking the artifact from `22.79 MB` to **`15.70 MB`** with visually lossless **`72.94 dB`** fidelity.
-- **Why naive INT8 PTQ underperforms FP16 on ESDNet:** (1) dense residual/skip activations and sigmoid channel attention lose dynamic range under post-training quantization (`25.59 dB`, visible highlight graying on white borders above), and (2) non-INT8 ops (`Resize`, `DepthToSpace`, `GlobalAveragePool`, `Sigmoid`) force hundreds of Q/DQ reformat nodes, making naive PTQ `3.3×` slower than pure FP16. True INT8 gains for pixel restoration require QAT or selective Q/DQ placement on heavy dilated conv blocks only.
-
----
-
-## 6. Quick Start
-
-### Environment & Checkpoint
+### Option B: Python / Research & Training CLI
 
 ```bash
 conda env create -f baselines/UHDM/environment-modern.yml
 conda activate pmr
-pip install gradio   # for the local web demo
 
-# Download official UHDM pretrained checkpoint to:
-# baselines/UHDM/pretrain_model/uhdm_checkpoint.pth
-```
+# Official full-500 4K UHDM benchmark (bit-exact ECCV 2022 metrics)
+python -m pmr_net.eval_official_uhdm \
+  --arch esdnet \
+  --ckpt baselines/UHDM/pretrain_model/uhdm_checkpoint.pth \
+  --dataset UHDM \
+  --test-dir /path/to/uhdm/test
 
-### Single-Image or Batch Inference CLI
+# Train PMRNet v3 / ID-PMRNet v4 (HybridCSAF + Zero-DC Haar)
+python -m pmr_net.train --help
 
-```bash
-cd baselines/UHDM
+# Train next-gen PMRNet-v5 (4-level MSAMB + Global MDTA + Decoupled Tone Head)
+python -m pmr_net.train_v5 --variant base --dataset uhdm --compile --out-dir outputs/pmrnet_v5_uhdm
 
-# Baseline ESDNet (FP16) on a single image or folder
-python demo_test.py   --input /path/to/images   --output ../../outputs/run_demo   --checkpoint pretrain_model/uhdm_checkpoint.pth   --precision fp16
-
-# Manifest-driven batch inference (writes metrics.jsonl and preserves relative paths)
-python demo_test.py   --input /path/to/dataset_root   --manifest /path/to/dataset_index.csv   --output ../../outputs/canon_uhdm_fp16   --precision fp16
-
-# Optional zero-training physics-aware flags
-python demo_test.py   --input /path/to/image.jpg   --output ../../outputs/physics_test   --precision fp16   --auto-scale   --tone-anchor 0.8   --spectral-gate
-```
-
-### Generate Zoom-Inset Collages & Wipe GIFs
-
-```bash
-python scripts/make_visuals.py   --before /path/to/input.jpg   --after outputs/run_demo/input_demoire.png   --collage-out outputs/run_demo/input_collage.png   --gif-out outputs/run_demo/input_wipe.gif   --roi auto
-```
-
-### ONNX Export & TensorRT Deployment
-
-```bash
-# 1. Export dynamic-shape ONNX (prunes training-only decoder heads & verifies ORT parity)
+# Export ONNX / Build TensorRT FP16 Engine
 python deploy/export_onnx.py --output outputs/deploy/esdnet_base.onnx
-
-# 2. Build dynamic TensorRT engine (fp16 recommended; also supports bf16 / fp32 / calibrated int8)
 python deploy/build_trt.py --onnx outputs/deploy/esdnet_base.onnx --precision fp16 --output outputs/deploy/esdnet_fp16.engine
 
-# 3. Run deployed TensorRT or ONNX Runtime inference on real images
-python deploy/infer_deploy.py --backend trt --model outputs/deploy/esdnet_fp16.engine --input /path/to/photo.jpg --output outputs/deploy/out
-
-# 4. Reproduce the 7-backend isolated benchmark & fidelity strip
-python deploy/benchmark_deploy.py --runs 15 --warmup 5
-```
-
-### Launch Local Gradio Demo
-
-```bash
+# Launch Local Gradio 6 Demo or Offline Gallery
 python app.py --host 127.0.0.1 --port 7860
 ```
 
-Features: image upload, Baseline vs. Physics-Aware mode (`Auto Scale`, `ISP Tone Anchor`, `Local STFT Spectral Gate`), interactive before/after `ImageSlider`, synchronized 1:1 zoom crop inspector, and live latency / VRAM / FFT-period telemetry.
-
-![Local Gradio Demo](assets/showcase/gradio_demo.jpg)
-
-### Offline Static Result Gallery
-
-Open [`gallery/index.html`](gallery/index.html) directly in any browser (no server or GPU required), or regenerate it from [`samples/manifest.csv`](samples/manifest.csv):
-
-```bash
-python scripts/build_gallery.py
-```
+Offline static result gallery (no server or GPU needed): open [`gallery/index.html`](gallery/index.html).
 
 ---
 
-## 7. Repository Layout
+## 6. Repository Layout
 
 ```text
 PMR/
-├── app.py                        # Local Gradio 6 interactive comparison demo
-├── assets/showcase/              # Lightweight README collages, wipe GIFs, Gradio UI, & validation strips
+├── README.md                     # English homepage
+├── docs/readme/README_CN.md      # Simplified Chinese README (中文主页)
+├── desktop_app/                  # PMR Studio v0.2.0 (pywebview frameless UI, DirectML engine, PyInstaller build)
+├── pmr_net/                      # Self-trained PMRNet v3/v4, next-gen PMRNet-v5, losses, & official 4K evaluator
+├── deploy/                       # Dynamic ONNX export, TensorRT 10.x builder, zero-copy IO-Binding, 7-backend bench
+├── baselines/UHDM/               # Upstream ECCV 2022 ESDNet baseline + modernized CLI & physics_ops.py
+├── scripts/                      # Zoom-inset collage, wipe GIF, & offline HTML gallery builders
+├── assets/showcase/              # README wipe GIFs, zoom collages, PMR Studio screenshot, & validation strips
 ├── gallery/index.html            # Self-contained offline static HTML result gallery
-├── samples/manifest.csv          # Curated 16-sample cross-device DSLR evaluation manifest
-├── baselines/UHDM/
-│   ├── demo_test.py              # Modernized single/batch/manifest CLI with metrics.jsonl
-│   ├── physics_ops.py            # Zero-training FFT scale router, ISP tone anchor, local STFT gate
-│   ├── model/                    # Preserved upstream ESDNet architecture
-│   └── UPSTREAM.md               # Upstream commit provenance & license notes
-├── deploy/
-│   ├── export_onnx.py            # Dynamic-shape ONNX exporter + ORT CUDA parity verifier
-│   ├── build_trt.py              # TensorRT 10.x builder (FP32 / FP16 / BF16 / real-photo INT8 PTQ)
-│   ├── infer_deploy.py           # Zero-copy GPU ORT IO-Binding & TensorRT execute_async_v3 CLI
-│   └── benchmark_deploy.py       # Subprocess-isolated 7-backend latency/VRAM/PSNR benchmark
-└── scripts/
-    ├── make_visuals.py           # Zoom-inset collage and delta-optimized wipe GIF generator
-    └── build_gallery.py          # Offline static HTML result gallery generator
+├── samples/manifest.csv          # Curated 16-sample cross-device Canon 18MP DSLR evaluation manifest
+└── app.py                        # Local Gradio 6 interactive web demo
 ```
 
 ---
 
-## 8. Acknowledgements & Upstream Baseline
+## 7. Acknowledgements & Upstream Baseline
 
-The baseline network and pretrained weights originate from:
+The initial baseline backbone and pretrained reference checkpoint originate from:
 
 - Xin Yu, Peng Dai, Wenbo Li, Lan Ma, Jiajun Shen, Jia Li, and Xiaojuan Qi, *"Towards Efficient and Scale-Robust Ultra-High-Definition Image Demoiréing"*, **ECCV 2022** (`arXiv:2207.09935`).
 - Upstream license and provenance are documented in [baselines/UHDM/UPSTREAM.md](baselines/UHDM/UPSTREAM.md) and [baselines/UHDM/LICENSE.md](baselines/UHDM/LICENSE.md) (Apache-2.0).

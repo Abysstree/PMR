@@ -1337,8 +1337,14 @@ html, body {
 }
 
 .seg-mini.full {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  display: flex;
+  width: 100%;
+}
+
+.seg-mini.full .seg-mini-btn {
+  flex: 1;
+  padding: 0 4px;
+  white-space: nowrap;
 }
 
 .seg-mini-btn {
