@@ -1,0 +1,433 @@
+"""PMRNet-v8 (SpecNotch-Net): Physics-Driven Local Spectral-Spatial Decoupled & Scale-Invariant Demoiréing.
+
+Built explicitly to solve the two fundamental failure modes we proved empirically in existing SOTA:
+1. Discovery 1 (Train-768 / Test-4K Scale Drift Law):
+   Global spatial pooling (`AdaptiveAvgPool2d(1)`, global covariance attention, global FFT) changes
+   statistics from 768px training to 4K/18MP inference. PMRNet-v8 eliminates ALL global spatial pooling
+   and global FFTs completely — every operator has a FIXED physical pixel receptive field (`Local-SCA`
+   fixed-window envelope + fixed `8x8` COLA-DCT spectral window + zero-hole orthogonal strips), making
+   the entire network strictly translation- and resolution-invariant across 768p / 4K / 18MP with ZERO TLC!
+2. Discovery 2 (Narrowband Moiré Harmonics vs Broadband Texture + Cross-Device Color/Exposure Drift):
+   Introduces `COLALSAN` (Constant-Overlap-Add Local Spectral Adaptive Notch):
+   - Exact analytical 50%-overlapping Hann-windowed `8x8` 2D-DCT (`stride=4`, `sin^2 + cos^2 == 1`
+     COLA perfect reconstruction `< 1e-6`, 100% pure `Conv2d`/`ConvTranspose2d` ONNX FP16 native).
+   - Explicit 2D Spectral Prominence `P(u,v) = ReLU(log(1+F^2) - Avg3x3_spec(log(1+F^2)))` separates
+     narrowband periodic moiré spikes from broadband natural edges/text/stars.
+   - Hard-wired Zero-DC Protection Mask (`M_AC[0,0] = 0`) guarantees the local DC illumination/color
+     bin is NEVER notched, preventing cross-camera color casts and clean-image exposure drift.
+   - Deployed across all pyramid scales (`H/2 -> H/32`), covering 16px to 256px physical moiré wavelengths!
+"""
+
+from __future__ import annotations
+
+import math
+
+import torch
+import torch.nn as nn
+import torch.nn.functional as F
+
+from .model_v5 import ChannelLayerNorm2d
+from .model_v7 import _LinearLKA, _SimpleGate
+
+
+def _build_cola_dct8_basis() -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    """Build exact analytical 8x8 Hann-windowed orthonormal 2D-DCT basis (COLA stride=4) & 3x3 spec avg.
+
+    Returns:
+        basis: `(64, 1, 8, 8)` float32 tensor satisfying `IDCT(DCT(x)) === x` to < 1e-6.
+        avg3x3: `(64, 64, 1, 1)` exact 2D 3x3 spectral-neighborhood averaging matrix over (u,v) in 8x8.
+        ac_mask: `(1, 64, 1, 1)` binary mask with `ac_mask[0, 0] = 0.0` (hard-wired DC protection).
+    """
+    n = 8
+    idx = torch.arange(n, dtype=torch.float64)
+    # 1D sine window: w(i)^2 + w(i+4)^2 = sin^2(theta) + cos^2(theta) == 1.0 identically!
+    w1d = torch.sin(math.pi * (idx + 0.5) / n)
+    # 1D orthonormal DCT-II matrix: D[u, x]
+    u = idx.unsqueeze(1)
+    x = idx.unsqueeze(0)
+    alpha = torch.full((n, 1), math.sqrt(2.0 / n), dtype=torch.float64)
+    alpha[0, 0] = math.sqrt(1.0 / n)
+    dct1d = alpha * torch.cos(math.pi * (2.0 * x + 1.0) * u / (2.0 * n))
+
+    # 2D windowed basis: Psi[u*8 + v, 0, y, x] = w(y)*w(x)*D[u,y]*D[v,x]
+    basis = torch.zeros((64, 1, n, n), dtype=torch.float64)
+    w2d = w1d.unsqueeze(1) * w1d.unsqueeze(0)
+    for ui in range(n):
+        for vi in range(n):
+            d2d = dct1d[ui].unsqueeze(1) * dct1d[vi].unsqueeze(0)
+            basis[ui * n + vi, 0] = w2d * d2d
+
+    # Exact 3x3 spectral-neighborhood averaging kernel in 8x8 frequency plane (excluding self? No, standard 3x3)
+    # Exclude self (u,v) from background mean so isolated narrowband spike has maximal contrast P = E - E_nbr!
+    avg3x3 = torch.zeros((64, 64, 1, 1), dtype=torch.float64)
+    for ui in range(n):
+        for vi in range(n):
+            nbrs = []
+            for du in (-1, 0, 1):
+                for dv in (-1, 0, 1):
+                    if du == 0 and dv == 0:
+                        continue
+                    nu, nv = ui + du, vi + dv
+                    if 0 <= nu < n and 0 <= nv < n:
+                        nbrs.append(nu * n + nv)
+            k = ui * n + vi
+            for j in nbrs:
+                avg3x3[k, j, 0, 0] = 1.0 / float(len(nbrs))
+
+    ac_mask = torch.ones((1, 64, 1, 1), dtype=torch.float32)
+    ac_mask[0, 0, 0, 0] = 0.0
+    return basis.float(), avg3x3.float(), ac_mask
+
+
+class COLALSAN(nn.Module):
+    """Constant-Overlap-Add Local Spectral Adaptive Notch (100% Scale-Invariant & ONNX FP16 Native).
+
+    Transforms a bottlenecked `m`-channel representation into exact 50%-overlapping `8x8` 2D-DCT
+    frequency space (`stride=4`), detects narrowband periodic moiré harmonics via 2D Spectral
+    Prominence `P = ReLU(E - E_nbr)`, predicts a cross-harmonic + spatially-coherent AC notch gate
+    (with hard-wired DC protection `M_AC[0,0]=0`), and synthesizes back with exact COLA reconstruction.
+    """
+
+    def __init__(self, channels: int, spec_ch: int = 16):
+        super().__init__()
+        self.channels = channels
+        self.spec_ch = spec_ch
+
+        basis, avg3x3, ac_mask = _build_cola_dct8_basis()
+        self.register_buffer("dct_basis", basis, persistent=False)
+        self.register_buffer("spec_nbr_avg", avg3x3, persistent=False)
+        self.register_buffer("ac_mask", ac_mask, persistent=False)
+
+        self.norm = ChannelLayerNorm2d(channels, eps=1e-6)
+        self.reduce = nn.Conv2d(channels, spec_ch, kernel_size=1, bias=True)
+
+        # Frequency-axis mixing across the 64 (u,v) DCT bins (shared across spec_ch -> ultra-lean!)
+        # Input: [F (64), Prominence P (64)] -> 128 -> 64 notch attenuation logits + 64 AC harmonic residual
+        self.freq_mix = nn.Sequential(
+            nn.Conv2d(128, 64, kernel_size=1, bias=True),
+            nn.SiLU(inplace=True),
+            nn.Conv2d(64, 64, kernel_size=3, padding=1, groups=64, bias=True),  # spatial continuity across patches
+        )
+        self.to_notch = nn.Conv2d(64, 64, kernel_size=1, bias=True)
+        self.to_delta = nn.Conv2d(64, 64, kernel_size=1, bias=True)
+
+        # Cross-chromatic channel coupling in spectral domain (cancels phase-inverted R/G/B moiré!)
+        self.chroma_mix = nn.Conv2d(spec_ch, spec_ch, kernel_size=1, bias=True)
+
+        self.expand = nn.Conv2d(spec_ch, channels, kernel_size=1, bias=True)
+        # Zero-init residual gate -> strictly stable deep optimization from step 0
+        self.beta_spec = nn.Parameter(torch.zeros(1, channels, 1, 1))
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        b, _, h, w = x.shape
+        m = self.spec_ch
+
+        # Pad to multiple of 4 + 4px reflect margin on all sides for exact COLA reconstruction
+        ph = (4 - h % 4) % 4
+        pw = (4 - w % 4) % 4
+        z = self.reduce(self.norm(x))
+        z_pad = F.pad(z, (4, 4 + pw, 4, 4 + ph), mode="reflect")
+
+        # Exact 8x8 Hann-windowed 2D-DCT (stride=4) on each of m channels
+        z_flat = z_pad.reshape(b * m, 1, z_pad.shape[2], z_pad.shape[3])
+        spec = F.conv2d(z_flat, self.dct_basis, stride=4, padding=0)  # (B*m, 64, Hb, Wb)
+        hb, wb = spec.shape[2], spec.shape[3]
+
+        # Physics Moiré Detector: 2D Spectral Prominence P(u,v) = ReLU(log(1+F^2) - Avg3x3_nbr(log(1+F^2)))
+        log_pow = torch.log1p(spec * spec)
+        nbr_pow = F.conv2d(log_pow, self.spec_nbr_avg)
+        prom = F.relu(log_pow - nbr_pow)
+
+        # Adaptive AC Notch Gate + AC Harmonic Cancellation (DC bin 0 is strictly untouched!)
+        feat = self.freq_mix(torch.cat([spec, prom], dim=1))
+        notch_g = torch.sigmoid(self.to_notch(feat)) * self.ac_mask
+        delta_ac = self.to_delta(feat) * self.ac_mask
+        spec_clean = spec * (1.0 - notch_g) + delta_ac
+
+        # Cross-chromatic spectral coupling across the m channels at each (u,v,hb,wb)
+        spec_cm = spec_clean.reshape(b, m, 64, hb * wb)
+        spec_cm = spec_cm + self.chroma_mix(spec_cm) * self.ac_mask.view(1, 1, 64, 1)
+        spec_out = spec_cm.reshape(b * m, 64, hb, wb)
+
+        # Exact Inverse COLA 2D-DCT (stride=4) -> bit-exact overlap-add synthesis
+        rec_pad = F.conv_transpose2d(spec_out, self.dct_basis, stride=4, padding=0)
+        rec = rec_pad[:, 0, 4 : 4 + h, 4 : 4 + w].reshape(b, m, h, w)
+        return x + self.expand(rec) * self.beta_spec
+
+
+class LocalWindowSCA(nn.Module):
+    """Strictly Scale-Invariant Local Window Channel Attention (Zero Global Pooling, Zero TLC Needed!).
+
+    Replaces global `AdaptiveAvgPool2d(1)` (which shifts from 768px -> 4K -> 18MP) with a fixed
+    physical-radius `AvgPool2d(k, stride=1, padding=k//2, count_include_pad=False)` envelope.
+    Uses low-rank linear bottleneck at `c >= 256` to keep parameter count ultra-lean.
+    """
+
+    def __init__(self, c: int, win_k: int = 15):
+        super().__init__()
+        self.pool = nn.AvgPool2d(kernel_size=win_k, stride=1, padding=win_k // 2, count_include_pad=False)
+        if c >= 256:
+            r = c // 4
+            self.proj = nn.Sequential(
+                nn.Conv2d(c, r, kernel_size=1, bias=False),
+                nn.Conv2d(r, c, kernel_size=1, bias=True),
+            )
+        else:
+            self.proj = nn.Conv2d(c, c, kernel_size=1, bias=True)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        return x * self.proj(self.pool(x))
+
+
+class _ScaleInvNAFRefine(nn.Module):
+    """100% Scale-Invariant NAFBlock for Optimal-Order FFSC skip refinement (LocalWindowSCA, no global mean)."""
+
+    def __init__(self, c: int, win_k: int = 15):
+        super().__init__()
+        dw_ch = c * 2
+        self.norm1 = ChannelLayerNorm2d(c, eps=1e-6)
+        self.conv1 = nn.Conv2d(c, dw_ch, kernel_size=1, bias=True)
+        self.conv2 = nn.Conv2d(dw_ch, dw_ch, kernel_size=3, padding=1, groups=dw_ch, bias=True)
+        self.sg = _SimpleGate()
+        self.lsca = LocalWindowSCA(c, win_k=win_k)
+        self.conv3 = nn.Conv2d(c, c, kernel_size=1, bias=True)
+
+        self.norm2 = ChannelLayerNorm2d(c, eps=1e-6)
+        self.conv4 = nn.Conv2d(c, dw_ch, kernel_size=1, bias=True)
+        self.conv5 = nn.Conv2d(c, c, kernel_size=1, bias=True)
+
+        self.beta = nn.Parameter(torch.zeros(1, c, 1, 1))
+        self.gamma = nn.Parameter(torch.zeros(1, c, 1, 1))
+
+    def forward(self, inp: torch.Tensor) -> torch.Tensor:
+        x = self.sg(self.conv2(self.conv1(self.norm1(inp))))
+        x = self.conv3(self.lsca(x))
+        y = inp + x * self.beta
+        x = self.conv5(self.sg(self.conv4(self.norm2(y))))
+        return y + x * self.gamma
+
+
+class _ScaleInvFFSC(nn.Module):
+    """Bidirectional Optimal-Order Factorized FFSC with strictly scale-invariant skip refinement."""
+
+    def __init__(self, enc_dims: tuple[int, int, int, int], out_ch: int, target_idx: int, win_k: int = 15):
+        super().__init__()
+        self.target_idx = target_idx
+        self.projs = nn.ModuleList([nn.Conv2d(c, out_ch, kernel_size=1, bias=True) for c in enc_dims])
+        self.refine = _ScaleInvNAFRefine(out_ch, win_k=win_k)
+
+    def forward(self, encs: list[torch.Tensor]) -> torch.Tensor:
+        target_hw = encs[self.target_idx].shape[-2:]
+        fused = None
+        for idx, (feat, proj) in enumerate(zip(encs, self.projs)):
+            if idx < self.target_idx:
+                p = proj(F.interpolate(feat, size=target_hw, mode="bilinear", align_corners=False))
+            elif idx > self.target_idx:
+                p = F.interpolate(proj(feat), size=target_hw, mode="bilinear", align_corners=False)
+            else:
+                p = proj(feat)
+            fused = p if fused is None else (fused + p)
+        return self.refine(fused)
+
+
+class SpecSpatialBlock(nn.Module):
+    """PMRNet-v8 Core Spatial Block: Zero-Hole Cross-Chromatic + Orthogonal Strip + Scale-Invariant Local-SCA."""
+
+    def __init__(self, c: int, strip_k: int = 15, win_k: int = 15, deep_ffn: bool = False):
+        super().__init__()
+        dw_ch = c * 2
+        q = c // 2
+        pad_s = strip_k // 2
+        g_cc = max(1, q // 4)
+
+        self.norm1 = ChannelLayerNorm2d(c, eps=1e-6)
+        self.conv1 = nn.Conv2d(c, dw_ch, kernel_size=1, bias=True)
+        self.conv2 = nn.Conv2d(dw_ch, dw_ch, kernel_size=3, padding=1, groups=dw_ch, bias=True)
+
+        self.b_cc = nn.Conv2d(q, q, kernel_size=3, padding=1, groups=g_cc, bias=True)
+        self.b_d5 = nn.Conv2d(q, q, kernel_size=5, padding=2, groups=q, bias=True)
+        self.b_sh = nn.Conv2d(c, c, kernel_size=(1, strip_k), padding=(0, pad_s), groups=c, bias=True)
+        self.b_sv = nn.Conv2d(c, c, kernel_size=(strip_k, 1), padding=(pad_s, 0), groups=c, bias=True)
+
+        self.lsca = LocalWindowSCA(c, win_k=win_k)
+        self.lka = _LinearLKA(c)
+        self.conv3 = nn.Conv2d(c, c, kernel_size=1, bias=True)
+
+        self.norm2 = ChannelLayerNorm2d(c, eps=1e-6)
+        self.conv4 = nn.Conv2d(c, dw_ch, kernel_size=1, bias=True)
+        self.dw_ffn = nn.Conv2d(dw_ch, dw_ch, kernel_size=3, padding=1, groups=dw_ch, bias=True) if deep_ffn else None
+        self.conv5 = nn.Conv2d(c, c, kernel_size=1, bias=True)
+
+        self.beta = nn.Parameter(torch.zeros(1, c, 1, 1))
+        self.gamma = nn.Parameter(torch.zeros(1, c, 1, 1))
+        self._q = q
+        self._c = c
+
+    def forward(self, inp: torch.Tensor) -> torch.Tensor:
+        x = self.conv2(self.conv1(self.norm1(inp)))
+        x_cc, x_d5, x_w = x.split([self._q, self._q, self._c], dim=1)
+        x1 = torch.cat([x_cc + self.b_cc(x_cc), x_d5 + self.b_d5(x_d5)], dim=1)
+        x2 = x_w + self.b_sh(x_w) + self.b_sv(x_w)
+        x = x1 * x2
+        y = inp + self.conv3(self.lsca(x) + self.lka(x)) * self.beta
+
+        f = self.conv4(self.norm2(y))
+        if self.dw_ffn is not None:
+            f1, f2 = self.dw_ffn(f).chunk(2, dim=1)
+            f = self.conv5(F.silu(f1) * f2)
+        else:
+            f1, f2 = f.chunk(2, dim=1)
+            f = self.conv5(f1 * f2)
+        return y + f * self.gamma
+
+
+class _ScaleInvBottleneck(nn.Module):
+    """H/32 Bottleneck: 23x23 Multi-Shape Large Kernel + Scale-Invariant Local-SCA + COLA-LSAN Spectral Notch."""
+
+    def __init__(self, dim: int, k_size: int = 23, win_k: int = 15, spec_ch: int = 32):
+        super().__init__()
+        pad = k_size // 2
+        self.norm1 = ChannelLayerNorm2d(dim, eps=1e-6)
+        self.in_conv = nn.Sequential(nn.Conv2d(dim, dim, kernel_size=1, bias=True), nn.SiLU(inplace=True))
+        self.dw_3 = nn.Conv2d(dim, dim, kernel_size=3, padding=1, groups=dim, bias=True)
+        self.dw_h = nn.Conv2d(dim, dim, kernel_size=(1, k_size), padding=(0, pad), groups=dim, bias=True)
+        self.dw_v = nn.Conv2d(dim, dim, kernel_size=(k_size, 1), padding=(pad, 0), groups=dim, bias=True)
+        self.dw_sq = nn.Conv2d(dim, dim, kernel_size=k_size, padding=pad, groups=dim, bias=True)
+        self.dw_1 = nn.Conv2d(dim, dim, kernel_size=1, groups=dim, bias=True)
+        self.lsca = LocalWindowSCA(dim, win_k=win_k)
+        self.out_conv = nn.Conv2d(dim, dim, kernel_size=1, bias=True)
+        self.beta1 = nn.Parameter(torch.zeros(1, dim, 1, 1))
+
+        # Macro-scale (256px physical window!) COLA-LSAN Spectral Adaptive Notch
+        self.lsan = COLALSAN(dim, spec_ch=spec_ch)
+
+        self.norm2 = ChannelLayerNorm2d(dim, eps=1e-6)
+        self.conv4 = nn.Conv2d(dim, dim * 2, kernel_size=1, bias=True)
+        self.dw_ffn = nn.Conv2d(dim * 2, dim * 2, kernel_size=3, padding=1, groups=dim * 2, bias=True)
+        self.conv5 = nn.Conv2d(dim, dim, kernel_size=1, bias=True)
+        self.gamma = nn.Parameter(torch.zeros(1, dim, 1, 1))
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        h = self.dw_3(self.in_conv(self.norm1(x)))
+        h = h + self.dw_h(h) + self.dw_v(h) + self.dw_sq(h) + self.dw_1(h) + self.lsca(h)
+        x = x + self.out_conv(F.silu(h)) * self.beta1
+        x = self.lsan(x)
+        f = self.dw_ffn(self.conv4(self.norm2(x)))
+        f1, f2 = f.chunk(2, dim=1)
+        return x + self.conv5(F.silu(f1) * f2) * self.gamma
+
+
+class PMRNetV8(nn.Module):
+    """PMRNet-v8 (SpecNotch-Net): Strict Scale-Invariant Multi-Scale COLA-LSAN Demoiréing Network.
+
+    Targets <= 11.0M Params & <= 0.65T 4K MACs (lighter than BOTH MZNet-M and PMRNet-v7.2!),
+    ZERO global pooling anywhere (strictly 768 -> 4K -> 18MP scale-invariant), and explicit
+    COLA-LSAN 2D-DCT spectral prominence notching across all 5 scales (16px..256px wavelengths).
+    """
+
+    def __init__(
+        self,
+        width: int = 32,
+        enc_blk_nums: tuple[int, int, int, int] = (2, 2, 3, 5),
+        dec_blk_nums: tuple[int, int, int, int] = (5, 3, 2, 2),
+        bot_blocks: int = 1,
+        bot_k: int = 23,
+        strip_ks: tuple[int, int, int, int] = (11, 15, 19, 21),
+        win_ks: tuple[int, int, int, int] = (15, 15, 15, 15),
+        spec_chs: tuple[int, int, int, int] = (4, 8, 12, 20),
+    ):
+        super().__init__()
+        enc_dims = (width, width * 2, width * 4, width * 8)  # (32, 64, 128, 256)
+        bot_dim = width * 16  # 512
+
+        self.intro = nn.Conv2d(12, width, kernel_size=3, padding=1, bias=True)
+
+        self.encoders = nn.ModuleList()
+        self.downs = nn.ModuleList()
+        for idx, (c, num, sk, wk, sc) in enumerate(zip(enc_dims, enc_blk_nums, strip_ks, win_ks, spec_chs)):
+            blocks: list[nn.Module] = [SpecSpatialBlock(c, strip_k=sk, win_k=wk, deep_ffn=(idx >= 2)) for _ in range(num)]
+            blocks.append(COLALSAN(c, spec_ch=sc))
+            self.encoders.append(nn.Sequential(*blocks))
+            self.downs.append(nn.Conv2d(c, c * 2, kernel_size=2, stride=2, bias=True))
+
+        self.bot = nn.Sequential(*[_ScaleInvBottleneck(bot_dim, k_size=bot_k, win_k=15, spec_ch=32) for _ in range(bot_blocks)])
+
+        self.ffscs = nn.ModuleList(
+            [
+                _ScaleInvFFSC(enc_dims, enc_dims[3], target_idx=3, win_k=win_ks[3]),
+                _ScaleInvFFSC(enc_dims, enc_dims[2], target_idx=2, win_k=win_ks[2]),
+                _ScaleInvFFSC(enc_dims, enc_dims[1], target_idx=1, win_k=win_ks[1]),
+                _ScaleInvFFSC(enc_dims, enc_dims[0], target_idx=0, win_k=win_ks[0]),
+            ]
+        )
+
+        self.ups = nn.ModuleList()
+        self.reduces = nn.ModuleList()
+        self.decoders = nn.ModuleList()
+        dec_dims = (enc_dims[3], enc_dims[2], enc_dims[1], enc_dims[0])
+        dec_sks = (strip_ks[3], strip_ks[2], strip_ks[1], strip_ks[0])
+        dec_wks = (win_ks[3], win_ks[2], win_ks[1], win_ks[0])
+        dec_scs = (spec_chs[3], spec_chs[2], spec_chs[1], spec_chs[0])
+        in_c = bot_dim
+        for idx, (c, num, sk, wk, sc) in enumerate(zip(dec_dims, dec_blk_nums, dec_sks, dec_wks, dec_scs)):
+            self.ups.append(nn.Sequential(nn.Conv2d(in_c, in_c * 2, kernel_size=1, bias=False), nn.PixelShuffle(2)))
+            self.reduces.append(nn.Conv2d(c * 2, c, kernel_size=1, bias=True))
+            blocks = [SpecSpatialBlock(c, strip_k=sk, win_k=wk, deep_ffn=(idx <= 1)) for _ in range(num)]
+            blocks.append(COLALSAN(c, spec_ch=sc))
+            self.decoders.append(nn.Sequential(*blocks))
+            in_c = c
+
+        self.head_h4 = nn.Conv2d(enc_dims[2], 12, kernel_size=3, padding=1, bias=True)
+        self.head_h2 = nn.Conv2d(enc_dims[1], 12, kernel_size=3, padding=1, bias=True)
+        self.final_refine = SpecSpatialBlock(width, strip_k=strip_ks[0], win_k=win_ks[0], deep_ffn=False)
+        self.ending = nn.Conv2d(width, 12, kernel_size=3, padding=1, bias=True)
+
+    def forward(self, x: torch.Tensor):
+        f = self.intro(F.pixel_unshuffle(x, 2))
+
+        encs: list[torch.Tensor] = []
+        for enc, down in zip(self.encoders, self.downs):
+            f = enc(f)
+            encs.append(f)
+            f = down(f)
+
+        f = self.bot(f)
+
+        out_3 = None
+        out_2 = None
+        for idx, (up, red, dec, ffsc) in enumerate(zip(self.ups, self.reduces, self.decoders, self.ffscs)):
+            skip = ffsc(encs)
+            f = dec(red(torch.cat([up(f), skip], dim=1)))
+            if idx == 1:
+                out_3 = F.pixel_shuffle(self.head_h4(f), 2)
+            elif idx == 2:
+                out_2 = F.pixel_shuffle(self.head_h2(f), 2)
+
+        f = self.final_refine(f)
+        out_1 = x + F.pixel_shuffle(self.ending(f), 2)
+
+        if not self.training:
+            return out_1.clamp(0.0, 1.0), out_2.clamp(0.0, 1.0), out_3.clamp(0.0, 1.0)
+        return out_1, out_2, out_3
+
+
+def build_pmrnet_v8(
+    width: int = 32,
+    enc_blk_nums: tuple[int, int, int, int] = (2, 2, 3, 5),
+    dec_blk_nums: tuple[int, int, int, int] = (5, 3, 2, 2),
+    bot_blocks: int = 1,
+    bot_k: int = 23,
+    strip_ks: tuple[int, int, int, int] = (11, 15, 19, 21),
+    win_ks: tuple[int, int, int, int] = (15, 15, 15, 15),
+    spec_chs: tuple[int, int, int, int] = (4, 8, 12, 20),
+) -> PMRNetV8:
+    return PMRNetV8(
+        width=width,
+        enc_blk_nums=enc_blk_nums,
+        dec_blk_nums=dec_blk_nums,
+        bot_blocks=bot_blocks,
+        bot_k=bot_k,
+        strip_ks=strip_ks,
+        win_ks=win_ks,
+        spec_chs=spec_chs,
+    )

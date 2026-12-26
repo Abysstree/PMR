@@ -71,13 +71,14 @@ def main():
         model.zero_grad(set_to_none=True)
         y_al = align_gt_illumination_batch(x_in, x_gt)
         with torch.amp.autocast(device_type="cuda", dtype=torch.bfloat16):
-            out_r, out_d, out_2, out_3, d_tone = model(x_in, alpha=1.0, return_aux=True)
+            out_r, out_f, out_b, out_2, out_3, d_tone = model(x_in, alpha=1.0, return_aux=True)
             loss = (
                 (out_r - x_gt).abs().mean()
-                + 0.08 * fft_spectral_loss(out_r, x_gt)
-                + 0.30 * (out_d - y_al).abs().mean()
-                + 0.25 * (out_2 - torch.nn.functional.interpolate(y_al, size=out_2.shape[-2:])).abs().mean()
-                + 0.10 * (out_3 - torch.nn.functional.interpolate(y_al, size=out_3.shape[-2:])).abs().mean()
+                + 0.15 * (out_b - x_gt).abs().mean()
+                + 0.45 * fft_spectral_loss(out_r, x_gt)
+                + 0.30 * (out_f - y_al).abs().mean()
+                + 0.25 * (out_2 - torch.nn.functional.interpolate(x_gt, size=out_2.shape[-2:])).abs().mean()
+                + 0.10 * (out_3 - torch.nn.functional.interpolate(x_gt, size=out_3.shape[-2:])).abs().mean()
             )
         loss.backward()
     torch.cuda.synchronize()
@@ -92,10 +93,12 @@ def main():
         "enc1_dw_horiz": model.enc1[0].dw_horiz.weight,
         "enc3_dw_diag": model.enc3[0].dw_diag.weight,
         "bot_mdta_temp": model.bottleneck[0].temperature,
+        "bot_omni_d4": model.bottleneck[0].omni_d4.weight,
         "bot_axial_row": model.bottleneck[0].ax_row.weight,
         "tone_global_mlp_last": model.tone_head.global_mlp[-1].weight,
         "tone_vig_last": model.tone_head.vig_net[-1].weight,
         "head_1_last": model.head_1[2].weight,
+        "head_faithful_last": model.head_faithful[2].weight,
     }
     for k, p in key_checks.items():
         gn = float(p.grad.norm().item()) if p.grad is not None else -1.0
@@ -105,7 +108,7 @@ def main():
     # Measure steady-state 4K inference speed
     print("\n--- Testing [base] Full 4K (3840x2176) Inference Speed (bf16 & fp32) ---")
     model.eval()
-    del x_in, x_gt, out_r, out_d, out_2, out_3, d_tone, loss
+    del x_in, x_gt, out_r, out_f, out_b, out_2, out_3, d_tone, loss
     torch.cuda.empty_cache()
     x_4k = torch.rand(1, 3, 2176, 3840, device=device)
     with torch.inference_mode():

@@ -34,3 +34,9 @@ uhdm_data/
 # System files
 .DS_Store
 Thumbs.db
+
+# Cloned third-party research reference repos (external baselines)
+baselines/ESwinDNet/
+baselines/Freqformer/
+baselines/MZNet/
+baselines/P-BiC/

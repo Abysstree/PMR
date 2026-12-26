@@ -34,6 +34,8 @@ except ImportError:
     _ski_ssim = None
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
+_SCRIPT_DIR = str(Path(__file__).resolve().parent)
+sys.path = [p for p in sys.path if p != _SCRIPT_DIR]
 sys.path.insert(0, str(REPO_ROOT))
 sys.path.insert(0, str(REPO_ROOT / "baselines" / "UHDM"))
 
@@ -155,13 +157,40 @@ def _load_model(args, device: torch.device):
         sd = ck.get("ema", ck.get("model", ck)) if isinstance(ck, dict) else ck
         model.load_state_dict(sd)
         return model
+    if args.arch == "esdnet_g4":
+        from pmr_net.model_esd_g4 import build_esdnet_g4
+
+        ck = torch.load(str(args.ckpt), map_location=device, weights_only=False)
+        cfg = ck.get("model_cfg", {}) if isinstance(ck, dict) else {}
+        model = build_esdnet_g4(**cfg).to(device).eval()
+        sd = ck.get("ema", ck.get("model", ck)) if isinstance(ck, dict) else ck
+        model.load_state_dict(sd)
+        return model
+    if args.arch == "pmrnet_v6":
+        from pmr_net.model_v6 import build_pmrnet_v6
+
+        ck = torch.load(str(args.ckpt), map_location=device, weights_only=False)
+        cfg = ck.get("model_cfg", {}) if isinstance(ck, dict) else {}
+        model = build_pmrnet_v6(**cfg).to(device).eval()
+        sd = ck.get("ema", ck.get("model", ck)) if isinstance(ck, dict) else ck
+        model.load_state_dict(sd)
+        return model
+    if args.arch == "pmrnet_v7":
+        from pmr_net.model_v7 import build_pmrnet_v7
+
+        ck = torch.load(str(args.ckpt), map_location=device, weights_only=False)
+        cfg = ck.get("model_cfg", {}) if isinstance(ck, dict) else {}
+        model = build_pmrnet_v7(**cfg).to(device).eval()
+        sd = ck.get("ema", ck.get("model", ck)) if isinstance(ck, dict) else ck
+        model.load_state_dict(sd)
+        return model
     raise ValueError(f"Unknown arch: {args.arch}")
 
 
 @torch.inference_mode()
 def main():
     p = argparse.ArgumentParser(description="Official full-resolution UHDM / FHDMi benchmark.")
-    p.add_argument("--arch", choices=["esdnet", "sg_pmrnet", "pmrnet_v5"], required=True)
+    p.add_argument("--arch", choices=["esdnet", "sg_pmrnet", "pmrnet_v5", "esdnet_g4", "pmrnet_v6", "pmrnet_v7"], required=True)
     p.add_argument("--ckpt", type=Path, required=True)
     p.add_argument("--dataset", choices=["UHDM", "FHDMi"], default="UHDM")
     p.add_argument("--test-dir", type=Path, default=Path("/home/abyss/datasets/uhdm_data/extracted/test/test"))
@@ -204,12 +233,12 @@ def main():
         t0 = time.perf_counter()
         if amp_dtype is not None and device.type == "cuda":
             with torch.amp.autocast(device_type="cuda", dtype=amp_dtype):
-                if args.arch == "pmrnet_v5":
+                if args.arch in ("pmrnet_v5", "esdnet_g4"):
                     out = model(xp, alpha=args.alpha)[0]
                 else:
                     out = model(xp)[0]
         else:
-            if args.arch == "pmrnet_v5":
+            if args.arch in ("pmrnet_v5", "esdnet_g4"):
                 out = model(xp, alpha=args.alpha)[0]
             else:
                 out = model(xp)[0]
@@ -252,7 +281,7 @@ def main():
         "test_dir": str(args.test_dir),
         "n_images": len(pairs),
         "amp": args.amp,
-        "alpha": args.alpha if args.arch == "pmrnet_v5" else None,
+        "alpha": args.alpha if args.arch in ("pmrnet_v5", "esdnet_g4") else None,
         "params_M": round(n_params, 3),
         "psnr": round(float(np.mean(psnrs)), 4),
         "ssim": round(float(np.mean(ssims)), 4),

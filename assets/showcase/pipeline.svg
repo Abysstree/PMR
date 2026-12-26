@@ -61,12 +61,12 @@
   <path class="wire-opt" d="M 514 102 L 542 102 L 542 153 L 558 153" marker-end="url(#arrow-opt)"/>
   <path class="wire" d="M 514 212 L 542 212 L 542 153 L 558 153" marker-end="url(#arrow)"/>
 
-  <!-- Stage 3: ESDNet Backbone -->
+  <!-- Stage 3: PMRNet Backbone -->
   <rect class="box-core" x="562" y="94" width="148" height="118" rx="10"/>
-  <text class="title" x="636" y="125">ESDNet Base</text>
-  <text class="sub" x="636" y="145">5.93M Params</text>
+  <text class="title" x="636" y="125">PMRNet Engines</text>
+  <text class="sub" x="636" y="145">v3/v4 · v7.2 · v8</text>
   <rect x="578" y="156" width="116" height="20" rx="5" fill="#1e3a5f"/>
-  <text class="badge" x="636" y="170" fill="#93c5fd">PyTorch FP16</text>
+  <text class="badge" x="636" y="170" fill="#93c5fd">DirectML FP16</text>
   <rect x="578" y="182" width="116" height="20" rx="5" fill="#143d32"/>
   <text class="badge" x="636" y="196" fill="#6ee7b7">TensorRT FP16</text>
 

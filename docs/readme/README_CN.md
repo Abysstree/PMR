@@ -2,11 +2,11 @@
 
 # 照片与视频去摩尔纹（`PMR`）
 
-### 自研双引擎神经网络去摩尔纹 · 开箱即用的 Windows DX12 桌面端工作室
+### 新一代高效神经网络去摩尔纹（`PMRNet v3–v8`）· 开箱即用的 Windows DX12 桌面端工作室
 
 在本地 GPU 或 CPU 上一键消除 **18MP 单反屏摄照片** 与 **1080p/4K 手机屏摄游戏视频** 中的彩虹摩尔纹、LCD 像素点阵与反光灰雾。
 
-[下载 PMR Studio v0.2.0](https://github.com/Abysstree/PMR/releases/tag/v0.2.0) · [实拍效果展示](#1-跨设备-18mp-单反实拍效果canon-eos-100d) · [自研双引擎模型](#2-自研双引擎模型pmrnet-v3--id-pmrnet-v4) · [指标与部署测速](#3-定量指标与部署基准) · [快速上手](#5-快速上手)
+[下载 PMR Studio v0.2.0](https://github.com/Abysstree/PMR/releases/tag/v0.2.0) · [实拍效果展示](#1-跨设备-18mp-单反实拍效果canon-eos-100d) · [网络架构演进（`v3–v8`）](#2-pmrnet-网络架构演进v3v4--v72--v8) · [15 轮闸门总榜与测速](#3-定量基准15-轮标准闸门总榜与部署测速) · [快速上手](#5-快速上手)
 
 <p>
   <a href="../../README.md">🇬🇧 English</a> · <strong>🇨🇳 简体中文</strong>
@@ -23,11 +23,11 @@
 
 ---
 
-| 红底音乐 UI + 歌词（`PMRNet v3`） | 深色音乐 UI 同心波纹（`PMRNet v3`） | 白底学术论文（`ID-PMRNet v4`） |
+| 红底音乐 UI + 歌词（`PMRNet-v7.1`） | 深色音乐 UI 同心波纹（`PMRNet-v7.1`） | 白底学术论文 · 纯白零粉偏（`PMRNet-v7.2`） |
 | :---: | :---: | :---: |
 | ![Red UI wipe](../../assets/showcase/ui_02_02_wipe.gif) | ![Dark UI wipe](../../assets/showcase/ui_01_01_wipe.gif) | ![Paper wipe](../../assets/showcase/text_04_01_wipe.gif) |
 
-| 2D 动画过场云雾（`PMRNet v3`） | 二郎神近景特写（`PMRNet v3`） | 猪八戒雪山画面（`PMRNet v3`） |
+| 2D 动画过场云雾（`PMRNet-v7.2`） | 二郎神近景特写（`PMRNet-v7.1`） | 猪八戒雪山画面（`PMRNet-v7.2`） |
 | :---: | :---: | :---: |
 | ![Game cloud wipe](../../assets/showcase/game_01_01_wipe.gif) | ![Erlang Shen wipe](../../assets/showcase/game_02_02_wipe.gif) | ![Zhu Bajie wipe](../../assets/showcase/game_06_02_wipe.gif) |
 
@@ -39,8 +39,8 @@
 
 ![PMR Studio v0.2.0 图片处理界面](../../assets/showcase/pmr_studio_v02_photo.png)
 
-- **内置自研双神经网络引擎**：支持在 **`清透 v3`（`PMRNet v3`）**（游戏屏摄与日常照片最干净通透）与 **`原色 v4`（`ID-PMRNet v4`）**（光照解耦，文档零白晕、星空不压暗、无纹图高保真）之间实时切换。
-- **默认 `1.0×` 无压缩原图 + 18MP 自动无损拼块**：默认严格保持原图分辨率处理（`0.75×` / `0.65×` 仅作粗像素点阵手动可选项）；超过 `2560 px` 的单反高像素原图自动走 `2048 px` 羽化重叠拼块（`overlap=128`），8 GB 显存安全且肉眼无拼接缝。
+- **内置自研双神经网络引擎**：支持在 **`清透 v3`（`PMRNet v3`）**（游戏屏摄与日常照片清透去纹）与 **`原色 v4`（`ID-PMRNet v4`）**（光照解耦，文档零白晕、星空不压暗、无纹图高保真）之间实时切换*（新一代 `v7.2 / v8` 原生 DirectML FP16 ONNX 引擎计划在 `v0.3` 实装）*。
+- **默认 `1.0×` 无压缩原图 + 18MP 自动无损拼块**：默认严格保持原图分辨率处理（`0.75×` / `0.65×` 仅作粗像素点阵手动可选项）；超过 `2560 px` 的单反高像素原图自动走 `2048 px` 羽化重叠拼块（`overlap=128`），8 GB 显存安全。
 - **录屏质感增强与手动调色**：支持实时拖拽前后分屏对比、1:1 像素细节放大、显示器四角透视拉平，内置 **曝光 / 对比度 / 色温 / 去反光黑位 / FidelityFX CAS 锐化 / 色彩鲜活度** 滑块以及 4 套一键风格滤镜（**标准**、**电竞通透**、零白晕 **文档洁白**、**柔和胶片**）。
 - **硬解硬编视频去摩尔纹**：内置便携版 FFmpeg（自动优先 `NVENC H.264` 硬件编码，无 N 卡自动切 `libx264`）、运动门控时域稳像、保留原帧率与原音轨，可选同步导出左右对比视频。
 - **无边框 Win11 氛围玻璃界面**：内置 4 套主题（默认 **暮海蓝调**、**暮夜流光**、**雾灰素雅**、**冰透毛玻璃**）。
@@ -49,52 +49,71 @@
 
 ## 1. 跨设备 18MP 单反实拍效果（Canon EOS 100D）
 
-下方全部样片均来自我们手持 **佳能 EOS 100D 单反（`5184×3456` / `3456×5184`）** 自采的跨设备屏摄压力测试集（[`samples/manifest.csv`](../../samples/manifest.csv)），由自研 **`PMRNet v3`** 与 **`ID-PMRNet v4`** 分别择优处理。
+下方全部样片均来自我们手持 **佳能 EOS 100D 单反（`5184×3456` / `3456×5184`）** 自采的跨设备屏摄压力测试集（[`samples/manifest.csv`](../../samples/manifest.csv)）。每张图均经 `1:1` 原生像素高清核验，实事求是择优匹配表现最佳的自研模型（`PMRNet-v7.1`、`PMRNet-v7.2` 与 `ID-PMRNet v4`）。
 
 ### 局部放大细节对比
 
-| 音乐 UI — 红底渐变与歌词（`PMRNet v3`） | 游戏 UI — 卷轴水墨与书法（`PMRNet v3`） |
+| 音乐 UI — 红底渐变与歌词（`PMRNet-v7.1`） | 游戏 UI — 卷轴水墨与书法（`PMRNet-v7.2`） |
 | :---: | :---: |
 | ![ui_02_02](../../assets/showcase/ui_02_02_collage.jpg) | ![ui_03_01](../../assets/showcase/ui_03_01_collage.jpg) |
 
-| 2D 动画云雾场景（`PMRNet v3`） | 学术论文 — 全页均匀纯白零白晕（`ID-PMRNet v4`） |
+| 2D 动画云雾场景（`PMRNet-v7.2`） | 学术论文 — 全页均匀纯白零白晕（`PMRNet-v7.2`） |
 | :---: | :---: |
 | ![game_01_01](../../assets/showcase/game_01_01_collage.jpg) | ![text_04_01](../../assets/showcase/text_04_01_collage.jpg) |
 
-| 天命人 — 雪地古寺（`PMRNet v3`） | 天命人与亢金龙（`PMRNet v3`） |
+| 天命人 — 雪地古寺（`ID-PMRNet v4`） | 天命人与亢金龙（`ID-PMRNet v4`） |
 | :---: | :---: |
 | ![game_u05_01](../../assets/showcase/game_u05_01_collage.jpg) | ![game_u06_01](../../assets/showcase/game_u06_01_collage.jpg) |
 
-| 砖墙建筑高频网格（`PMRNet v3`） | 银河星空 — 亮星细节完整保留（`ID-PMRNet v4`） |
+| 砖墙建筑高频网格（`PMRNet-v7.2`） | 银河星空 — 亮星细节完整保留（`ID-PMRNet v4`） |
 | :---: | :---: |
 | ![game_u01_01](../../assets/showcase/game_u01_01_collage.jpg) | ![photo_03_02](../../assets/showcase/photo_03_02_v4_collage.jpg) |
 
 ---
 
-## 2. 自研双引擎模型（`PMRNet v3` & `ID-PMRNet v4`）
+## 2. PMRNet 网络架构演进（`v3/v4` → `v7.2` → `v8`）
 
-基于 ECCV 2022 经典基线 **ESDNet（`5.93M`）**，我们系统性定位了真实场景下的跨设备曝光漂移、4K/1080p 跨尺度泛化、视频压缩劣化、无纹图发糊以及 18MP 论文局部文字白晕问题，自研训练出两套互补的 **`6.08M`** 轻量引擎（`pmr_net/`）：
+![PMRNet v7.2 与 v8 架构总览](../../assets/showcase/architecture_v72_v8.svg)
 
-- **核心结构改进（`pmr_net/model.py`）：**
-  - *零初始化 `HybridCSAF`：* 将全局与 `8×8` 局域多尺度注意力以 `ctx_g + tanh(local_alpha) * (ctx_l - ctx_g)` 无损融合，热启动 0 掉点；并通过 `bake_for_deploy()` 导出常量折叠消除全部 FP16 `Tanh` 节点，DirectML GPU 与 CPU 均零告警。
-  - *零直流小波高频细化（`Zero-DC Haar`）：* 严格置零低频直流项（`dy_ll = 0`），仅在高频亮度与色度子带精修，保住 1–2 px 细小字体笔画的同时不引入曝光漂移。
-  - *训练期梯度与感知修复：* 移除训练期 `torch.clamp` 导致的高光死白梯度截断，并将上游被缩放到 `224×224` 的模糊 VGG 损失替换为原生分辨率 3 尺度 VGG16 感知监督。
-- **`PMRNet v3`（UHDM 4K + FHDMi 1080p 联合训练，`pmrnet_v3_fp16.onnx`）：**
-  - 在 UHDM（4,500 对 4K）与 FHDMi（9,782 对 1080p）上以 `768×768` 联合训练，耦合 YUV420p/DCT 平台视频压缩模拟与无纹图保真正则。
-  - **擅长游戏、UI 与屏摄视频**：原始 FHDMi 1080p 领先 Baseline **`+1.29 dB` / LPIPS 降 `19.4%`**；在无偏全局曝光对齐评估下，UHDM 与 FHDMi 的 SSIM / LPIPS 全面领先，无纹图保真提升 **`+5.0–6.2 dB`**。
-- **`ID-PMRNet v4`（光照解耦引擎，`id_pmrnet_fp16.onnx`）：**
-  - 引入 Retinex 逐通道仿射 + 超粗 `3×3` 光学晕影对齐目标与 `128 px` 粗光照一致性约束（`--align-illum --w-illum 0.60`）。
-  - 将 18MP 论文图局部文字白晕不均匀度狂降 **4.7 倍**（`+0.1240 → +0.0263`，比 Baseline ESDNet 更均匀 **2.1 倍**）；无纹图保真跃升至 **`31.04 dB`（4K）/ `36.19 dB`（1080p）**，并完整保住银河星空亮度（`photo_03_02`）。
-- **前沿科研推进中 — `PMRNet-v5`：**
-  - 全新 **4 级 `PixelUnshuffle` 高效骨干（`10.05M` 参数、`1.13T` 4K MACs，不到 ESDNet 计算量的一半）**，融合多形状各向异性条状大核（`MSAMB`）、$O(HW)$ 全局 `MDTA` + 全图行列轴向瓶颈、Bayer 绿通道/Haar 高频支路，以及显式双分支全局色调解耦头（单模型实现 `alpha ∈ [0, 1]` 无级切换），正在冲刺官方 UHDM / FHDMi SOTA。
+### A. 桌面端实装双引擎（`PMRNet v3` & `ID-PMRNet v4`，`6.08M`）
+基于 ECCV 2022 **ESDNet（`5.93M`）** 演进而来（`pmr_net/model.py`），现已内置于 **PMR Studio v0.2.0**：
+- **零初始化 `HybridCSAF` + `Zero-DC Haar` 高频细化**：无损融合全局与 `8×8` 局域上下文（导出时 `bake_for_deploy()` 折叠消除全部 FP16 `Tanh` 告警），并严格置零直流项（`dy_ll = 0`）保住细小字体与原片曝光。
+- **`PMRNet v3`（UHDM 4K + FHDMi 1080p 联合训练）**：原始 FHDMi 1080p 领先 Baseline **`+1.29 dB` / LPIPS 降 `19.4%`**，无纹图保真提升 **`+5.0–6.2 dB`**。
+- **`ID-PMRNet v4`（光照解耦引擎）**：将 18MP 论文局部白晕不均匀度狂降 **4.7 倍**（`+0.1240 → +0.0263`），无纹图保真跃升至 **`31.04 dB`（4K）/ `36.19 dB`（1080p）**，并完整保住银河亮星与雪景无接缝原色。
+
+### B. 新一代高效 5 级主干（`PMRNet-v7.1` & `PMRNet-v7.2`，`pmr_net/model_v7.py`）
+面向 2025 第一 SOTA **MZNet-M（`12.61M / 0.735T`、`9.27 GB` 4K 显存、不支持 ONNX 导出）** 的全面工程与算子重构：
+- **双向最优序因式分解跳跃连接（`Optimal-Order FactorizedFFSC`）**：利用双线性缩放与 `1×1` 卷积的线性可交换性——上采样支路（小→大）**先降维投影再放大**，下采样支路（大→小）**先缩小尺寸再升维**。在数学上与 MZNet 480 通道稠密 `FFSC` 100% 等价，却把 4K H/2 跳跃显存带宽暴降 **14×**，**4K 峰值显存直接砍半（`9.27 GB → 4.66–4.76 GB`）**，并白捡 `-0.053T` MACs 算力红利。
+- **零空洞超宽正交条带模块 `AAMSDABv2`（`PMRNet-v7.2`，`12.24M / 0.696T`）**：淘汰 MZNet 会引发 18MP `188–293×` FFT 梳状尖峰的稀疏空洞卷积（`d=1, 4, 9`），沿 `SimpleGate` 双路对齐为「固定 4 通道跨色度 `3×3` + 稠密 `5×5`」×「尺度自适应无空洞正交条带 `DW 1×K + DW K×1`（`K = 11, 15, 19, 21`，在 `H/16` 跨度超过 4K 全宽且零空洞）」。
+- **100% 原生 DirectML FP16 ONNX**：零 `cumsum` TLC、零自定义 `autograd`、零 `Tanh`、零 `Erf`（`23.80 MB`，仅 24 个原生算子，零 `TracerWarning`）。
+
+### C. 物理频域解耦前沿架构（`PMRNet-v8 / SpecNotch-Net`，`pmr_net/model_v8.py`）
+直击我们在真 4K 与 18MP 单反跨设备实测中发现的两条核心物理规律：
+1. **发现 1（Train-768 / Test-4K 尺度漂移定律）**：任何全局空间池化（`AdaptiveAvgPool2d(1)`、全局协方差注意力、全局 FFT）在 768 训练→4K 推理时都会产生显式统计漂移，并在 18MP 分块推理时制造肉眼可见的拼接接缝。`PMRNet-v8` 彻底清零全局池化（全网采用固定物理半径 `LocalWindowSCA`，`AdaptiveAvgPool2d = False`），无需 `cumsum` TLC 即可实现严格尺度与分块平移不变。
+2. **发现 2（窄带摩尔纹谐波与宽带自然纹理分离 + 跨设备色偏免疫）**：提出 **`COLA-LSAN`**——在全部 5 个金字塔尺度（覆盖 `16 px – 256 px` 物理周期）部署解析精确的 50% 重叠汉宁窗 `8×8` 2D-DCT（`stride=4`，满足 `sin² + cos² ≡ 1`，完美重构误差 `< 3×10⁻⁶`，纯 `Conv2d`/`ConvTranspose2d` 原生 ONNX），通过 2D 频谱显著度 `P(u,v) = ReLU(log(1+F²) - Avg3×3_nbr)` 精准定位窄带周期摩尔纹尖峰，并硬编码**零直流保护掩码（`M_AC[0,0] = 0`）**防止跨相机色偏与无纹图劣化，全网仅 **`11.03M` 参数 / `0.715T` 总 4K MACs（`21.85 MB` FP16 ONNX）**。
 
 ---
 
-## 3. 定量指标与部署基准
+## 3. 定量基准、15 轮标准闸门总榜与部署测速
 
-### 模型画质对照（自研 `v3` & `v4` vs. Baseline ESDNet）
+### 15 轮统一闸门横向总榜（官方 UHDM 4K，Seed=2026）
 
-在 UHDM 测试集（`1920p`）、FHDMi 验证集（`1080p`，200 张）、无偏全局曝光对齐评估（50 UHDM / 50 FHDMi）及佳能单反 18MP `text_04_01` 白晕差值上的对比：
+所有架构均从零初始化、采用**完全锁死的同配方、同 15 轮完整余弦退火轨迹**公平对战（`33,750 steps`、`BS=2`、`768×768` 官方 UHDM 无 rot90/flip、官方 `1.0*(L1 + VGG224_relu3_3)` 三尺度监督、`Adam 4e-4 → 1e-5 Cosine, betas=(0.9, 0.9), wd=0, warmup=300, clip=5.0, EMA=0.998`）：
+
+| 模型架构 | 参数量 (M) | 4K MACs (T) | 4K `fp32` 耗时 / 显存 | ONNX FP16 | **Val50 PSNR ↑** | **SSIM ↑** | **LPIPS ↓** | `ui@18MP` 色度 / FFT ↓ | `game@18MP` 色度 / FFT ↓ |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **MZNet-M（官方 2025）** | 12.61 | 0.735 | 704 ms / 9.27 GB | 不支持（`cumsum`/自定义 LN） | **21.936 dB** | 0.7501 | 0.2986 | 0.913 / 91.5 | 1.185 / 188.0 |
+| **PMRNet-v7.1（纯局域）** | 16.03 | 0.862 | 602 ms / **4.66 GB** | **31.12 MB**（24 算子） | 21.727 dB | 0.7497 | 0.2871 | 0.964 / 130.3 | 1.208 / **109.2 (-42%)** |
+| **PMRNet-v7.2（六边形条带）** | **12.24** | **0.696** | **601 ms** / 4.76 GB | **23.80 MB**（24 算子） | 21.679 dB | **0.7526** | **0.2868** | **0.902** / 142.9 | 1.218 / 160.6 |
+| **PMRNet-v7（全局门控）** | 18.16 | 0.869 | 624 ms / 4.68 GB | 35.23 MB（28 算子） | 21.657 dB | 0.7494 | 0.3167 | 1.006 / 123.5 | 1.310 / 131.6 |
+
+*跨数据集零样本泛化（仅 UHDM 15 轮训练 → 直接测 200 张 FHDMi 1080p）：*
+- **`PMRNet-v7.1`**：**`19.006 dB`** PSNR / `0.7183` SSIM / `0.2921` LPIPS *（三项指标全面反超 `MZNet-M` 的 `18.988 dB / 0.7179 / 0.2990`）*
+- **`PMRNet-v7.2`（`12.24M / 0.696T`）**：`18.797 dB` PSNR / **`0.7184` SSIM** / **`0.2906` LPIPS** *（更小参数与算力下取得全场最佳 SSIM 与 LPIPS）*
+
+*5 张极端 LCD 亚像素栅格取证（`0030 / 0070 / 0080 / 0110 / 0120`）：* **`PMRNet-v7.2`** 在 **5/5 全部极端栅格图**上的 **SSIM** 与**残余栅格梯度 `dx`** 均正面击败 `MZNet-M`（如 `0080` SSIM `0.765 vs 0.744`，`0120` SSIM `0.669 vs 0.637`）。
+
+### 桌面端双引擎画质对照（自研 `v3` & `v4` vs. Baseline ESDNet）
 
 | 模型（参数量） | 原始 FHDMi PSNR / SSIM / LPIPS | 对齐 UHDM PSNR / SSIM / LPIPS | 对齐 FHDMi PSNR / SSIM / LPIPS | 无纹保真 Clean-ID（4K / 1080p） | 18MP `text_04_01` 白晕 Δ ↓ |
 | :--- | :---: | :---: | :---: | :---: | :---: |
@@ -157,18 +176,22 @@ python -m pmr_net.eval_official_uhdm \
   --dataset UHDM \
   --test-dir /path/to/uhdm/test
 
-# 训练 PMRNet v3 / ID-PMRNet v4（HybridCSAF + Zero-DC Haar）
-python -m pmr_net.train --help
+# 校验 PMRNet-v7.2 / PMRNet-v8 硬件算力与原生 DirectML FP16 ONNX 导出
+python pmr_net/verify_v72.py
+python pmr_net/verify_v8_cpu.py
 
-# 训练新一代 PMRNet-v5（4 级 MSAMB + 全局 MDTA + 双分支色调解耦）
-python -m pmr_net.train_v5 --variant base --dataset uhdm --compile --out-dir outputs/pmrnet_v5_uhdm
+# 15 轮统一闸门基准测试（UHDM 4K，Seed=2026）
+python pmr_net/shootout_v72_15ep.py     # PMRNet-v7.2（12.24M / 0.696T / 4.76 GB 显存）
+python pmr_net/shootout_v8_15ep.py      # PMRNet-v8 SpecNotch-Net（COLA-LSAN，11.03M / 0.715T）
+python pmr_net/gate15_backfill.py       # ESDNet-Base 与 PMRNet-v6.1 同轨补录
+
+# 跨数据集 FHDMi / LCDMoiré（AIM19）评测
+python pmr_net/eval_lcdmoire.py --dataset fhdmi
+python pmr_net/eval_lcdmoire.py --dataset lcdmoire --data-dir /path/to/lcdmoire
 
 # ONNX 导出与 TensorRT FP16 引擎构建
 python deploy/export_onnx.py --output outputs/deploy/esdnet_base.onnx
 python deploy/build_trt.py --onnx outputs/deploy/esdnet_base.onnx --precision fp16 --output outputs/deploy/esdnet_fp16.engine
-
-# 启动本地 Gradio 6 交互网页
-python app.py --host 127.0.0.1 --port 7860
 ```
 
 离线静态成果画廊（无需启动服务或 GPU）：直接用浏览器打开 [`gallery/index.html`](../../gallery/index.html)。
@@ -182,11 +205,11 @@ PMR/
 ├── README.md                     # 英文主页
 ├── docs/readme/README_CN.md      # 简体中文 README
 ├── desktop_app/                  # PMR Studio v0.2.0（pywebview 无边框前端、DirectML 引擎、PyInstaller 打包）
-├── pmr_net/                      # 自研 PMRNet v3/v4、新一代 PMRNet-v5、物理损失与全量 4K 官方评测尺子
+├── pmr_net/                      # PMRNet v3/v4、v6.1、v7/v7.1/v7.2、v8（COLA-LSAN）、15 轮闸门与评测套件
 ├── deploy/                       # 动态 ONNX 导出、TensorRT 10.x 构建、零拷贝 IO-Binding 与 7 后端测速
 ├── baselines/UHDM/               # 上游 ECCV 2022 ESDNet 基线、现代化推理 CLI 与 physics_ops.py
-├── scripts/                      # 细节拼图、扫线 GIF 与离线 HTML 画廊生成脚本
-├── assets/showcase/              # 主页扫线 GIF、细节对比拼图、PMR Studio 界面截图与验证条
+├── scripts/                      # 择优展示图生成、细节拼图、扫线 GIF 与离线 HTML 画廊脚本
+├── assets/showcase/              # 主页扫线 GIF、细节拼图、架构与流水线矢量图、PMR Studio 界面截图
 ├── gallery/index.html            # 自包含离线 HTML 成果画廊
 ├── samples/manifest.csv          # 精选 16 张跨设备佳能 18MP 单反评测清单
 └── app.py                        # 本地 Gradio 6 交互演示网页
@@ -196,7 +219,5 @@ PMR/
 
 ## 7. 致谢与上游基线
 
-本项目初始基线网络与参考权重源自：
-
-- Xin Yu, Peng Dai, Wenbo Li, Lan Ma, Jiajun Shen, Jia Li, and Xiaojuan Qi, *"Towards Efficient and Scale-Robust Ultra-High-Definition Image Demoiréing"*, **ECCV 2022** (`arXiv:2207.09935`).
-- 上游许可与来源记录见 [baselines/UHDM/UPSTREAM.md](../../baselines/UHDM/UPSTREAM.md) 与 [baselines/UHDM/LICENSE.md](../../baselines/UHDM/LICENSE.md)（Apache-2.0）。
+- Xin Yu, Peng Dai, Wenbo Li, Lan Ma, Jiajun Shen, Jia Li, and Xiaojuan Qi, *"Towards Efficient and Scale-Robust Ultra-High-Definition Image Demoiréing"*, **ECCV 2022** (`arXiv:2207.09935`). 上游许可与来源见 [baselines/UHDM/UPSTREAM.md](../../baselines/UHDM/UPSTREAM.md) 与 [LICENSE.md](../../baselines/UHDM/LICENSE.md)（Apache-2.0）。
+- 官方 2025 `MZNet` 基准（`arXiv:2507.22407`）仅用于同起跑线 15 轮标准闸门公平对比评测。

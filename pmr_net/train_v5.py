@@ -44,12 +44,11 @@ from pmr_net.model_v5 import build_pmrnet_v5  # noqa: E402
 
 @torch.no_grad()
 def align_gt_illumination_batch(in_img: torch.Tensor, gt_img: torch.Tensor) -> torch.Tensor:
-    """Fast GPU closed-form global affine + smooth 4x4 vignette alignment (GT -> input illumination).
+    """Strictly GLOBAL 1x1 per-channel affine OLS alignment (GT -> input camera exposure/WB).
 
-    Operates on 64x64 pooled maps (strictly invariant to all moiré frequencies) so Branch A
-    learns pure moiré/grid removal without ever fighting camera auto-exposure shifts.
+    Intentionally excludes any spatial grid residual (e.g. 4x4) so wide-wavelength diagonal
+    or vertical rainbow moiré waves can NEVER leak into the alignment target.
     """
-    b, c, h, w = gt_img.shape
     in_f = in_img.float()
     gt_f = gt_img.float()
 
@@ -68,11 +67,7 @@ def align_gt_illumination_batch(in_img: torch.Tensor, gt_img: torch.Tensor) -> t
     a = torch.where(vg < 2e-3, a_flat, a_ols)
     bias = (mx - a * mg).clamp(-0.22, 0.25)
 
-    res_s = in_s - (gt_s * a + bias)
-    vig_4 = F.interpolate(res_s, size=(4, 4), mode="area").clamp(-0.15, 0.15)
-    vig_full = F.interpolate(vig_4, size=(h, w), mode="bilinear", align_corners=False)
-
-    aligned = (gt_f * a + bias + vig_full).clamp(0.0, 1.0)
+    aligned = (gt_f * a + bias).clamp(0.0, 1.0)
     return aligned.to(dtype=gt_img.dtype)
 
 
@@ -397,25 +392,26 @@ def main():
             x_in = batch["in_img"].to(device, non_blocking=True)
             x_gt = batch["gt_img"].to(device, non_blocking=True)
 
-            # Fast GPU closed-form illumination-aligned target for Branch A decoupling
-            y_aligned = align_gt_illumination_batch(x_in, x_gt) if model.use_tone_head else x_gt
+            # Strictly global 1x1 exposure-aligned target for zero-conflict detached faithful head
+            y_aligned = align_gt_illumination_batch(x_in, x_gt)
 
             with torch.amp.autocast(device_type=device.type, dtype=amp_dtype, enabled=(device.type == "cuda")):
-                i_restored, i_demoire, out_2, out_3, _ = train_model(x_in, alpha=1.0, return_aux=True)
+                i_restored, i_faithful, i_base, out_2, out_3, _ = train_model(x_in, alpha=1.0, return_aux=True)
 
-                # 1. Full Restored Branch vs Raw Official GT
-                l_rec = charbonnier_loss(i_restored, x_gt)
+                # 1. Primary Unhandcuffed SOTA Branch vs Raw Official GT (all scales!)
+                l_rec = charbonnier_loss(i_restored, x_gt) + 0.15 * charbonnier_loss(i_base, x_gt)
                 l_fft = fft_spectral_loss(i_restored, x_gt) if args.w_fft > 0 else x_gt.new_zeros(())
                 l_ssim = (1.0 - ssim_fn(i_restored, x_gt)) if args.w_ssim > 0 else x_gt.new_zeros(())
                 l_vgg = vgg_fn(i_restored, x_gt) if vgg_fn is not None else x_gt.new_zeros(())
 
-                # 2. Branch A (Pure Demoiré) & Multi-Scale Auxiliary Supervision vs Y_aligned
-                y_al_4 = F.interpolate(y_aligned, size=out_2.shape[-2:], mode="bilinear", align_corners=False)
-                y_al_8 = F.interpolate(y_aligned, size=out_3.shape[-2:], mode="bilinear", align_corners=False)
-                l_aux = 0.70 * charbonnier_loss(out_2, y_al_4) + 0.30 * charbonnier_loss(out_3, y_al_8)
+                # Multi-scale coarse supervision directly on raw GT -> maximum wide-wave removal!
+                gt_4 = F.interpolate(x_gt, size=out_2.shape[-2:], mode="bilinear", align_corners=False)
+                gt_8 = F.interpolate(x_gt, size=out_3.shape[-2:], mode="bilinear", align_corners=False)
+                l_aux = 0.70 * charbonnier_loss(out_2, gt_4) + 0.30 * charbonnier_loss(out_3, gt_8)
 
-                if model.use_tone_head and args.w_branch_a > 0:
-                    l_ba = charbonnier_loss(i_demoire, y_aligned) + 0.10 * fft_spectral_loss(i_demoire, y_aligned)
+                # 2. Zero-Conflict Detached Faithful Head vs Strictly Global-Affine Y_aligned
+                if args.w_branch_a > 0:
+                    l_ba = charbonnier_loss(i_faithful, y_aligned) + 0.15 * fft_spectral_loss(i_faithful, y_aligned)
                 else:
                     l_ba = x_gt.new_zeros(())
 

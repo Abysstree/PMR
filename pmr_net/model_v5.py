@@ -72,11 +72,12 @@ class GDFN(nn.Module):
 class MultiShapeAnisotropicBlock(nn.Module):
     """MSAMB: 4-way anisotropic multi-shape depthwise mixer + SimpleGate + SCA + GDFN."""
 
-    def __init__(self, channels: int, strip_k: int = 11, ffn_expand: float = 2.0):
+    def __init__(self, channels: int, strip_k: int = 11, diag_dil: int = 2, ffn_expand: float = 2.0):
         super().__init__()
         assert channels % 4 == 0, f"channels ({channels}) must be divisible by 4"
         c4 = channels // 4
         pad_s = strip_k // 2
+        pad_d = 2 * diag_dil
 
         self.norm1 = ChannelLayerNorm2d(channels)
         self.pw_pre = nn.Conv2d(channels, channels, kernel_size=1, bias=True)
@@ -85,8 +86,8 @@ class MultiShapeAnisotropicBlock(nn.Module):
         self.dw_local = nn.Conv2d(c4, c4, kernel_size=5, padding=2, groups=c4, bias=True)
         self.dw_horiz = nn.Conv2d(c4, c4, kernel_size=(1, strip_k), padding=(0, pad_s), groups=c4, bias=True)
         self.dw_vert = nn.Conv2d(c4, c4, kernel_size=(strip_k, 1), padding=(pad_s, 0), groups=c4, bias=True)
-        # 5x5 dilated d=2 => 9x9 effective 2D grid covering diagonal (45/135 deg) & wide fringes
-        self.dw_diag = nn.Conv2d(c4, c4, kernel_size=5, padding=4, dilation=2, groups=c4, bias=True)
+        # Wide 2D dilated 5x5 grid covering 45/135 deg diagonal & wide-pitch periodic fringes
+        self.dw_diag = nn.Conv2d(c4, c4, kernel_size=5, padding=pad_d, dilation=diag_dil, groups=c4, bias=True)
 
         self.pw_gate = nn.Conv2d(channels, channels * 2, kernel_size=1, bias=True)
         self.sg = SimpleGate()
@@ -155,11 +156,25 @@ class GlobalAxisMDTABlock(nn.Module):
         self.ax_gate = nn.Conv2d(channels, channels, kernel_size=1, bias=True)
         self.ax_out = nn.Conv2d(channels, channels, kernel_size=1, bias=True)
 
+        # 360-degree omni-directional multi-scale dilated 2D mixer at H/16 (>1100px RF across 4 blocks!)
+        # Captures diagonal (45/135 deg) wide-period moire waves that cancel out in pure H/W axial pooling
+        assert channels % 4 == 0
+        c4 = channels // 4
+        self.norm_omni = ChannelLayerNorm2d(channels)
+        self.omni_d1 = nn.Conv2d(c4, c4, kernel_size=5, padding=2, dilation=1, groups=c4, bias=True)
+        self.omni_d2 = nn.Conv2d(c4, c4, kernel_size=5, padding=4, dilation=2, groups=c4, bias=True)
+        self.omni_d4 = nn.Conv2d(c4, c4, kernel_size=5, padding=8, dilation=4, groups=c4, bias=True)
+        self.omni_d6 = nn.Conv2d(c4, c4, kernel_size=3, padding=6, dilation=6, groups=c4, bias=True)
+        self.omni_pw1 = nn.Conv2d(channels, channels * 2, kernel_size=1, bias=True)
+        self.omni_sg = SimpleGate()
+        self.omni_pw2 = nn.Conv2d(channels, channels, kernel_size=1, bias=True)
+
         self.norm2 = ChannelLayerNorm2d(channels)
         self.ffn = GDFN(channels, expand=ffn_expand)
 
         self.beta1 = nn.Parameter(torch.full((1, channels, 1, 1), 0.2))
         self.beta_ax = nn.Parameter(torch.full((1, channels, 1, 1), 0.2))
+        self.beta_omni = nn.Parameter(torch.full((1, channels, 1, 1), 0.2))
         self.gamma = nn.Parameter(torch.full((1, channels, 1, 1), 0.2))
 
     def _mdta(self, x: torch.Tensor) -> torch.Tensor:
@@ -193,8 +208,14 @@ class GlobalAxisMDTABlock(nn.Module):
         ctx = F.silu(row_c + col_c + glb_c)
         return self.ax_out(self.ax_gate(x) * ctx)
 
+    def _omni_mix(self, x: torch.Tensor) -> torch.Tensor:
+        x1, x2, x3, x4 = x.chunk(4, dim=1)
+        h = torch.cat([self.omni_d1(x1), self.omni_d2(x2), self.omni_d4(x3), self.omni_d6(x4)], dim=1)
+        return self.omni_pw2(self.omni_sg(self.omni_pw1(h)))
+
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         x = x + self._mdta(self.norm1(x)) * self.beta1
+        x = x + self._omni_mix(self.norm_omni(x)) * self.beta_omni
         x = x + self._axial_mix(self.norm_ax(x)) * self.beta_ax
         x = x + self.ffn(self.norm2(x)) * self.gamma
         return x
@@ -380,15 +401,15 @@ class PMRNetV5(nn.Module):
         self.stem = nn.Conv2d(12, c1, kernel_size=3, padding=1, bias=True)
         self.green_prior = GreenHaarPrior(c1) if use_green_prior else None
 
-        # Encoder
-        self.enc1 = nn.Sequential(*[MultiShapeAnisotropicBlock(c1, strip_kernels[0], ffn_expand) for _ in range(enc_blocks[0])])
+        # Encoder (scale-adaptive diagonal dilation: d=2 at H/2, d=3 at H/4 & H/8)
+        self.enc1 = nn.Sequential(*[MultiShapeAnisotropicBlock(c1, strip_kernels[0], 2, ffn_expand) for _ in range(enc_blocks[0])])
         self.down1 = Downsample2x(c1, c2)
-        self.enc2 = nn.Sequential(*[MultiShapeAnisotropicBlock(c2, strip_kernels[1], ffn_expand) for _ in range(enc_blocks[1])])
+        self.enc2 = nn.Sequential(*[MultiShapeAnisotropicBlock(c2, strip_kernels[1], 3, ffn_expand) for _ in range(enc_blocks[1])])
         self.down2 = Downsample2x(c2, c3)
-        self.enc3 = nn.Sequential(*[MultiShapeAnisotropicBlock(c3, strip_kernels[2], ffn_expand) for _ in range(enc_blocks[2])])
+        self.enc3 = nn.Sequential(*[MultiShapeAnisotropicBlock(c3, strip_kernels[2], 3, ffn_expand) for _ in range(enc_blocks[2])])
         self.down3 = Downsample2x(c3, c4)
 
-        # True Global Receptive Field Bottleneck at H/16
+        # True Global Receptive Field + 360-deg Omni-Dilated Bottleneck at H/16
         self.bottleneck = nn.Sequential(
             *[GlobalAxisMDTABlock(c4, num_heads=bot_heads, ffn_expand=ffn_expand) for _ in range(bot_blocks)]
         )
@@ -396,17 +417,17 @@ class PMRNetV5(nn.Module):
         # Decoder with learnable skip fusion
         self.up3 = Upsample2x(c4, c3)
         self.fuse3 = nn.Conv2d(c3 * 2, c3, kernel_size=1, bias=True)
-        self.dec3 = nn.Sequential(*[MultiShapeAnisotropicBlock(c3, strip_kernels[2], ffn_expand) for _ in range(dec_blocks[0])])
+        self.dec3 = nn.Sequential(*[MultiShapeAnisotropicBlock(c3, strip_kernels[2], 3, ffn_expand) for _ in range(dec_blocks[0])])
 
         self.up2 = Upsample2x(c3, c2)
         self.fuse2 = nn.Conv2d(c2 * 2, c2, kernel_size=1, bias=True)
-        self.dec2 = nn.Sequential(*[MultiShapeAnisotropicBlock(c2, strip_kernels[1], ffn_expand) for _ in range(dec_blocks[1])])
+        self.dec2 = nn.Sequential(*[MultiShapeAnisotropicBlock(c2, strip_kernels[1], 3, ffn_expand) for _ in range(dec_blocks[1])])
 
         self.up1 = Upsample2x(c2, c1)
         self.fuse1 = nn.Conv2d(c1 * 2, c1, kernel_size=1, bias=True)
-        self.dec1 = nn.Sequential(*[MultiShapeAnisotropicBlock(c1, strip_kernels[0], ffn_expand) for _ in range(dec_blocks[2])])
+        self.dec1 = nn.Sequential(*[MultiShapeAnisotropicBlock(c1, strip_kernels[0], 2, ffn_expand) for _ in range(dec_blocks[2])])
 
-        # Branch A: Pure Demoiré Multi-Scale Residual Heads
+        # Primary SOTA Restoration Head (unhandcuffed, trained end-to-end on raw official GT)
         self.head_1 = nn.Sequential(
             nn.Conv2d(c1, c1, kernel_size=3, padding=1, bias=True),
             nn.SiLU(inplace=True),
@@ -415,6 +436,17 @@ class PMRNetV5(nn.Module):
         )
         nn.init.normal_(self.head_1[2].weight, std=0.01)
         nn.init.zeros_(self.head_1[2].bias)
+
+        # Zero-conflict parallel Illumination-Faithful Head on detached d1 (~48K params)
+        # Learns strictly global-exposure-faithful demoiréing without pulling gradients against SOTA head
+        self.head_faithful = nn.Sequential(
+            nn.Conv2d(c1, c1, kernel_size=3, padding=1, bias=True),
+            nn.SiLU(inplace=True),
+            nn.Conv2d(c1, 12, kernel_size=3, padding=1, bias=True),
+            nn.PixelShuffle(2),
+        )
+        nn.init.normal_(self.head_faithful[2].weight, std=0.01)
+        nn.init.zeros_(self.head_faithful[2].bias)
         # Auxiliary training-only multi-scale heads at H/4 and H/8 (deep supervision)
         self.head_2 = nn.Conv2d(c2, 3, kernel_size=3, padding=1, bias=True)
         self.head_3 = nn.Conv2d(c3, 3, kernel_size=3, padding=1, bias=True)
@@ -453,25 +485,32 @@ class PMRNetV5(nn.Module):
         if self.green_prior is not None and g_prior is not None:
             d1 = self.green_prior.fuse(d1, g_prior)
 
-        # Branch A: Pure Illumination-Faithful Demoiré Output
-        i_demoire = x + self.head_1(d1)
-
-        # Branch B: Global Parametric Tone + Smooth Illumination Restoration
-        if self.tone_head is not None and alpha != 0.0:
-            i_restored, delta_tone = self.tone_head(i_demoire, bot, alpha=alpha)
+        # Primary SOTA Restoration Branch (unhandcuffed backbone + global residual tone refiner)
+        i_base = x + self.head_1(d1)
+        if self.tone_head is not None:
+            i_restored, delta_tone = self.tone_head(i_base, bot, alpha=1.0)
         else:
-            i_restored = i_demoire
-            delta_tone = torch.zeros_like(i_demoire)
+            i_restored = i_base
+            delta_tone = torch.zeros_like(i_base)
+
+        # Parallel Illumination-Faithful Branch on detached features (zero gradient conflict!)
+        i_faithful = x + self.head_faithful(d1.detach())
 
         if not self.training and not return_aux:
-            return (i_restored.clamp(0.0, 1.0), i_demoire.clamp(0.0, 1.0))
+            if alpha >= 0.999:
+                out_main = i_restored
+            elif alpha <= 0.001:
+                out_main = i_faithful
+            else:
+                out_main = (1.0 - float(alpha)) * i_faithful + float(alpha) * i_restored
+            return (out_main.clamp(0.0, 1.0), i_faithful.clamp(0.0, 1.0))
 
-        # Auxiliary H/4 and H/8 outputs for multi-scale deep supervision
+        # Auxiliary H/4 and H/8 outputs for multi-scale deep supervision against raw GT
         x_d2 = F.interpolate(x, size=d2.shape[-2:], mode="bilinear", align_corners=False)
         x_d3 = F.interpolate(x, size=d3.shape[-2:], mode="bilinear", align_corners=False)
         out_2 = x_d2 + self.head_2(d2)
         out_3 = x_d3 + self.head_3(d3)
-        return i_restored, i_demoire, out_2, out_3, delta_tone
+        return i_restored, i_faithful, i_base, out_2, out_3, delta_tone
 
 
 def build_pmrnet_v5(
