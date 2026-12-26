@@ -6,7 +6,7 @@
 
 在本地 GPU 或 CPU 上一键消除 **18MP 单反屏摄照片** 与 **1080p/4K 手机屏摄游戏视频** 中的彩虹摩尔纹、LCD 像素点阵与反光灰雾。
 
-[下载 PMR Studio v0.2.0](https://github.com/Abysstree/PMR/releases/tag/v0.2.0) · [实拍效果展示](#1-跨设备-18mp-单反实拍效果canon-eos-100d) · [网络架构演进（`v3–v8`）](#2-pmrnet-网络架构演进v3v4--v72--v8) · [15 轮闸门总榜与测速](#3-定量基准15-轮标准闸门总榜与部署测速) · [快速上手](#5-快速上手)
+[下载 PMR Studio v0.2.0](https://github.com/Abysstree/PMR/releases/tag/v0.2.0) · [视觉效果对比](#1-视觉效果对比公开基准--18mp-跨设备实拍) · [网络架构演进（`v3–v8`）](#2-pmrnet-网络架构演进v3v4--v72--v8) · [15 轮闸门总榜与测速](#3-定量基准15-轮标准闸门总榜与部署测速) · [快速上手](#5-快速上手)
 
 <p>
   <a href="../../README.md">🇬🇧 English</a> · <strong>🇨🇳 简体中文</strong>
@@ -47,7 +47,21 @@
 
 ---
 
-## 1. 跨设备 18MP 单反实拍效果（Canon EOS 100D）
+## 1. 视觉效果对比（公开基准 + 18MP 跨设备实拍）
+
+### A. 公开基准视觉对比（`UHDM 4K` 与 `FHDMi 1080p`）
+
+在未参与训练的官方公开测试/验证集上与真值（Ground Truth）并排对照（实装 DirectML FP16 ONNX 双引擎 `PMRNet v3` & `ID-PMRNet v4`，含 `2.5×` 局部放大）：
+
+![官方 UHDM 4K 测试集视觉对比](../../assets/showcase/public_uhdm_4k_showcase.jpg)
+
+*官方 **UHDM 4K 测试集**：冰场密集弧形摩尔纹（`0080`，`+9.21 dB`）、半透明蜻蜓翅脉（`0060`，`+6.26 dB`）与幼猫细毛彩虹色带（`0020`，曝光对齐 `29.03 / 29.01 dB`）。*
+
+![官方 FHDMi 1080p 验证集视觉对比](../../assets/showcase/public_fhdmi_1080p_showcase.jpg)
+
+*官方 **FHDMi 1080p 验证集**：发布会大屏（`12411`，`+4.31 dB`）、倾斜书页文字（`12202`，直观对比 `PMRNet v3` 提亮靠拢数字真值与 `ID-PMRNet v4` 忠实保留相机纸面曝光）及低照度室内场景（`12256`，`+6.09 dB`）。*
+
+### B. 跨设备 18MP 单反实拍效果（Canon EOS 100D）
 
 下方全部样片均来自我们手持 **佳能 EOS 100D 单反（`5184×3456` / `3456×5184`）** 自采的跨设备屏摄压力测试集（[`samples/manifest.csv`](../../samples/manifest.csv)）。每张图均经 `1:1` 原生像素高清核验，实事求是择优匹配表现最佳的自研模型（`PMRNet-v7.1`、`PMRNet-v7.2` 与 `ID-PMRNet v4`）。
 

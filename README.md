@@ -6,7 +6,7 @@
 
 Erase screen-capture moiré stripes, LCD pixel grids, and camera veiling glare on **18MP DSLR photos** and **1080p/4K handheld game recordings** — locally on your own GPU or CPU.
 
-[Download PMR Studio v0.2.0](https://github.com/Abysstree/PMR/releases/tag/v0.2.0) · [Visual Showcase](#1-cross-device-18mp-real-world-results-canon-eos-100d) · [Architectures (`v3–v8`)](#2-pmrnet-architecture-evolution-v3v4--v72--v8) · [15-Ep Gate Leaderboard](#3-benchmarks-15-epoch-gate-leaderboard--deployment) · [Quick Start](#5-quick-start)
+[Download PMR Studio v0.2.0](https://github.com/Abysstree/PMR/releases/tag/v0.2.0) · [Visual Showcase](#1-visual-results--public-benchmarks--18mp-cross-device-captures) · [Architectures (`v3–v8`)](#2-pmrnet-architecture-evolution-v3v4--v72--v8) · [15-Ep Gate Leaderboard](#3-benchmarks-15-epoch-gate-leaderboard--deployment) · [Quick Start](#5-quick-start)
 
 <p>
   <strong>🇬🇧 English</strong> · <a href="docs/readme/README_CN.md">🇨🇳 简体中文</a>
@@ -47,7 +47,21 @@ No Python, CUDA, or command line required. Download [`PMRStudio-v0.2.0-win64.zip
 
 ---
 
-## 1. Cross-Device 18MP Real-World Results (Canon EOS 100D)
+## 1. Visual Results — Public Benchmarks & 18MP Cross-Device Captures
+
+### A. Public Benchmark Visual Comparisons (`UHDM 4K` & `FHDMi 1080p`)
+
+Unseen test/validation pairs evaluated side-by-side against ground truth (DirectML FP16 ONNX engines `PMRNet v3` & `ID-PMRNet v4`, `2.5×` zoom insets):
+
+![Official UHDM 4K Test Split Comparisons](assets/showcase/public_uhdm_4k_showcase.jpg)
+
+*Official **UHDM 4K test split** (unseen in training): dense curved moiré on ice (`0080`, `+9.21 dB`), translucent dragonfly wing venation (`0060`, `+6.26 dB`), and rainbow banding across fine kitten fur (`0020`, exposure-aligned `29.03 / 29.01 dB`).*
+
+![Official FHDMi 1080p Held-Out Validation Comparisons](assets/showcase/public_fhdmi_1080p_showcase.jpg)
+
+*Official **FHDMi 1080p held-out validation split**: keynote backdrop (`12411`, `+4.31 dB`), tilted book typography (`12202`, illustrating `PMRNet v3` brightening toward digital GT vs. `ID-PMRNet v4` preserving camera paper exposure), and low-light indoor scene (`12256`, `+6.09 dB`).*
+
+### B. Cross-Device 18MP Real-World Results (Canon EOS 100D)
 
 Every showcase below comes from our self-captured handheld **Canon EOS 100D DSLR (`5184×3456` / `3456×5184`)** out-of-domain stress-test suite (`samples/manifest.csv`), with each image paired to the visually best-performing model after `1:1` native-pixel auditing (`PMRNet-v7.1`, `PMRNet-v7.2`, and `ID-PMRNet v4`).
 
