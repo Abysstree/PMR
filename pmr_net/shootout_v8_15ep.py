@@ -181,7 +181,7 @@ def main():
     }
     summary = {
         "pmrnet_v8_15ep": res_v8,
-        "hardware": {"params_M": 11.031, "macs_4k_T": 0.715, "infer_4k_ms": infer_ms, "vram_4k_GB": vram_gb},
+        "hardware": {"params_M": 11.523, "macs_4k_T": 0.728, "infer_4k_ms": infer_ms, "vram_4k_GB": vram_gb},
         "grid_forensic_5img": grid_5,
         "scale_consistency_sub20": scale_cons,
         "clean_id_50": clean_id,
@@ -196,12 +196,12 @@ def main():
         "exp_dir": "experiments/exp22_v8_specnotch_15ep",
         "ckpt": "outputs/shootout_v7_15ep/pmrnet_v8_15ep.pth",
         "hardware": {
-            "params_M": 11.031,
-            "macs_4k_T": 0.715,
+            "params_M": 11.523,
+            "macs_4k_T": 0.728,
             "infer_4k_ms": infer_ms,
             "vram_4k_GB": vram_gb,
             "train_wall_s": res_v8["train_wall_s"],
-            "onnx_fp16": "21.85 MB (31 ops, 0 Tanh)",
+            "onnx_fp16": "22.80 MB (31 ops, 0 Tanh)",
         },
         "val50_4k": res_v8["final_eval"],
         "scale_consistency_sub20": scale_cons,

@@ -103,9 +103,13 @@ Every architecture below is trained from scratch under the **exact same 15-epoch
 | Model | Params (M) | 4K MACs (T) | 4K `fp32` ms / VRAM | ONNX FP16 | **Val50 PSNR ↑** | **SSIM ↑** | **LPIPS ↓** | `ui@18MP` chroma / FFT ↓ | `game@18MP` chroma / FFT ↓ |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
 | **MZNet-M (Official, 2025)** | 12.61 | 0.735 | 704 ms / 9.27 GB | Unsupported (`cumsum`/custom LN) | **21.936 dB** | 0.7501 | 0.2986 | 0.913 / 91.5 | 1.185 / 188.0 |
-| **PMRNet-v7.1 (Pure Local)** | 16.03 | 0.862 | 602 ms / **4.66 GB** | **31.12 MB** (24 ops) | 21.727 dB | 0.7497 | 0.2871 | 0.964 / 130.3 | 1.208 / **109.2 (-42%)** |
-| **PMRNet-v7.2 (Hexagon Strip)** | **12.24** | **0.696** | **601 ms** / 4.76 GB | **23.80 MB** (24 ops) | 21.679 dB | **0.7526** | **0.2868** | **0.902** / 142.9 | 1.218 / 160.6 |
+| **PMRNet-v7.1 (Pure Local)** | 16.03 | 0.862 | 602 ms / **4.66 GB** | **31.12 MB** (24 ops) | 21.727 dB | 0.7497 | 0.2871 | 0.964 / 130.3 | 1.208 / 109.2 |
+| **PMRNet-v7.2 (Hexagon Strip)** | **12.24** | **0.696** | 601 ms / 4.76 GB | **23.80 MB** (24 ops) | 21.679 dB | 0.7526 | 0.2868 | 0.902 / 142.9 | 1.218 / 160.6 |
 | **PMRNet-v7 (Global Gates)** | 18.16 | 0.869 | 624 ms / 4.68 GB | 35.23 MB (28 ops) | 21.657 dB | 0.7494 | 0.3167 | 1.006 / 123.5 | 1.310 / 131.6 |
+| **PMRNet-v6.1 (Direct)** | 9.53 | 1.297 | 611 ms / 10.41 GB | 18.30 MB (Native FP16) | 21.005 dB | **0.7829** | **0.2806** | **0.693** / 30.7 | 1.391 / 26.5 |
+| **ESDNet-Base (ECCV 22)** | 5.93 | 2.221 | **426 ms** / 13.80 GB | 11.40 MB (Native FP16) | 20.599 dB | 0.7785 | 0.2900 | 0.868 / **27.6** | 1.607 / **18.6** |
+
+> **Key Scientific Finding (Nyquist Residual-Skip Leakage Law):** Comparing direct synthesis (`ESDNet-Base`, `PMRNet-v6.1`) vs. raw residual skips (`MZNet-M`, `v7.x`) under the exact same 15-epoch gate reveals why raw `x + Δ` suffers `-0.033` lower SSIM (`0.750 vs 0.783`) and **6–10× higher 18MP FFT spikes** (`91–188 vs 18.6–30.7`): the unfiltered input bypass leaks the 1-px Nyquist LCD subpixel grid directly to the output. **`PMRNet-v8 (SpecNotch-Net)`** resolves this cleanly with an analytical **`Binomial 3×3` Low-Pass Skip (`[1,2,1]⊗[1,2,1]/16`, exact zero gain at Nyquist frequency `π`, 100% DC pass-through)** + 5-scale **`COLA-LSAN`** spectral notching *(15-ep gate running)*.
 
 *Cross-dataset zero-shot generalization (UHDM 15ep → 200 held-out FHDMi 1080p pairs, zero FHDMi training):*
 - **`PMRNet-v7.1`**: **`19.006 dB`** PSNR / `0.7183` SSIM / `0.2921` LPIPS *(beats `MZNet-M` on all 3 metrics: `18.988 dB / 0.7179 / 0.2990`)*

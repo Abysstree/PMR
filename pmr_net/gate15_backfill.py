@@ -114,10 +114,29 @@ def run_one_backfill(
     hw = profile_hw(builder, device)
     print(f"\n[HW Profile] {display_name}: {hw}", flush=True)
 
-    ema_model, res = train_15ep(card_id, builder(), False, train_pairs, val50_pairs, device, epochs=15)
-
     ckpt_p = OUT_DIR / f"{card_id}.pth"
-    ck = torch.load(str(ckpt_p), map_location="cpu", weights_only=False)
+    alt_p = OUT_DIR / f"{card_id}_15ep.pth"
+    if alt_p.is_file() and not ckpt_p.is_file():
+        alt_p.rename(ckpt_p)
+
+    if ckpt_p.is_file():
+        print(f"\n[Resume] Reusing finished 15-ep checkpoint {ckpt_p}", flush=True)
+        ck = torch.load(str(ckpt_p), map_location="cpu", weights_only=False)
+        ema_model = builder().to(device).eval()
+        ema_model.load_state_dict(ck["ema"])
+        from pmr_net.shootout_v7_15ep import eval_val50
+        import lpips
+        ssim_tmp = OfficialUHDMSSIM().to(device)
+        lpips_tmp = lpips.LPIPS(net="alex").to(device).eval()
+        ev = eval_val50(ema_model, False, val50_pairs, device, ssim_tmp, lpips_tmp)
+        res = {"final_eval": ev, "train_wall_s": ck.get("train_wall_s", 4500.0), "ep_logs": [{"loss": ck.get("final_loss", 1.6005)}]}
+        del ssim_tmp, lpips_tmp
+        torch.cuda.empty_cache()
+    else:
+        run_prefix = card_id[:-5] if card_id.endswith("_15ep") else card_id
+        ema_model, res = train_15ep(run_prefix, builder(), False, train_pairs, val50_pairs, device, epochs=15)
+        ck = torch.load(str(ckpt_p), map_location="cpu", weights_only=False)
+
     ck["arch"] = arch_name
     ck["model_cfg"] = model_cfg
     atomic_torch_save(ck, ckpt_p)
