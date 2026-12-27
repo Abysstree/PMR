@@ -29,7 +29,7 @@ _SCRIPT_DIR = str(Path(__file__).resolve().parent)
 sys.path = [p for p in sys.path if p != _SCRIPT_DIR]
 sys.path.insert(0, str(REPO_ROOT))
 
-from pmr_net.model_v7 import build_pmrnet_v73  # noqa: E402
+from pmr_net.model_v7 import build_pmrnet_v73, build_pmrnet_v74  # noqa: E402
 from pmr_net.model_v8 import COLALSAN, _build_cola_dct8_basis, build_pmrnet_v81  # noqa: E402
 
 
@@ -156,7 +156,7 @@ def verify_model(tag: str, model: nn.Module, max_params_m: float, max_macs_t: fl
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--arch", choices=["v73", "v81", "both"], default="both")
+    ap.add_argument("--arch", choices=["v73", "v74", "v81", "both"], default="both")
     args = ap.parse_args()
 
     # Check COLA 8x8 Hann 2D-DCT Perfect Reconstruction
@@ -171,6 +171,8 @@ def main():
     ok_all = True
     if args.arch in ("v73", "both"):
         ok_all &= verify_model("PMRNet-v7.3", build_pmrnet_v73(), max_params_m=12.60, max_macs_t=0.730, max_vram_gb=5.20)
+    if args.arch == "v74":
+        ok_all &= verify_model("PMRNet-v7.4", build_pmrnet_v74(), max_params_m=12.60, max_macs_t=0.730, max_vram_gb=5.20)
     if args.arch in ("v81", "both"):
         ok_all &= verify_model("PMRNet-v8.1", build_pmrnet_v81(), max_params_m=12.20, max_macs_t=0.700, max_vram_gb=5.40)
     sys.exit(0 if ok_all else 1)
