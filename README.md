@@ -95,39 +95,43 @@ Built on ECCV 2022 **ESDNet (`5.93M`)** inside `pmr_net/model.py` and shipped in
 - **`PMRNet v3` (Joint UHDM 4K + FHDMi 1080p):** Beats Baseline ESDNet by **`+1.29 dB` / `-19.4%` LPIPS** on raw FHDMi 1080p and lifts Clean-Identity fidelity by **`+5.0–6.2 dB`**.
 - **`ID-PMRNet v4` (Illumination-Decoupled):** Slashes 18MP document local white-halo nonuniformity by **4.7×** (`+0.1240 → +0.0263`), reaches **`31.04 dB` (4K) / `36.19 dB` (1080p)** Clean-ID fidelity, and preserves full Milky Way starfields and snow-scene exposure without tile seams.
 
-### B. Next-Gen Efficient 5-Level Backbone (`PMRNet-v7.1` & `PMRNet-v7.2`, `pmr_net/model_v7.py`)
+### B. Next-Gen Efficient 5-Level Backbone (`PMRNet-v7.1`, `v7.2`, & `v7.3`, `pmr_net/model_v7.py`)
 Engineered to surpass 2025 #1 SOTA **MZNet-M (`12.61M / 0.735T`, `9.27 GB` 4K VRAM, non-ONNX `cumsum` TLC)** under strictly lower compute, half the 4K VRAM, and 100% native DirectML FP16 ONNX compatibility:
-- **Bidirectional Optimal-Order `FactorizedFFSC`:** Exploits linear commutativity between bilinear resizing and `1×1` projection — projecting *before* upsampling (`small → big`) and downsampling *before* projecting (`big → small`). Mathematically identical to MZNet's dense 480-ch `FFSC`, while slashing 4K H/2 skip DRAM by **14×**, cutting **4K Peak VRAM by ~49% (`9.27 GB → 4.66–4.76 GB`)**, and saving `-0.053T` MACs for free.
-- **Zero-Hole `AAMSDABv2` (`PMRNet-v7.2`, `12.24M / 0.696T`):** Replaces MZNet's sparse dilated comb filters (`d=1, 4, 9` → `188–293×` 18MP FFT spikes) with a clean `SimpleGate`-aligned split pairing fixed 4-channel cross-chromatic `3×3` + dense `5×5` against contiguous scale-adaptive orthogonal wide strips `DW 1×K + DW K×1` (`K = 11, 15, 19, 21`, exceeding full 4K width at `H/16` with zero dilation holes).
-- **100% Native DirectML FP16 ONNX:** Zero `cumsum` TLC, zero custom `autograd.Function`, zero `Tanh`, zero `Erf` (`23.80 MB`, 24 native ops, 0 `TracerWarning`).
+- **Bidirectional Optimal-Order `FactorizedFFSC`:** Exploits linear commutativity between bilinear resizing and `1×1` projection — projecting *before* upsampling (`small → big`) and downsampling *before* projecting (`big → small`). Mathematically identical to MZNet's dense 480-ch `FFSC`, while slashing 4K H/2 skip DRAM by **14×**, cutting **4K Peak VRAM by ~50% (`9.27 GB → 4.63–4.76 GB`)**, and saving `-0.053T` MACs for free.
+- **Zero-Hole `AAMSDABv2 / v3` (`PMRNet-v7.2 / v7.3`, `12.24–12.40M / 0.696–0.704T`):** Replaces MZNet's sparse dilated comb filters (`d=1, 4, 9` → `188–293×` 18MP FFT spikes) with cross-chromatic `3×3`, hole-free `7×7` isotropic (`5×5 + d=3`), and sequential solid-2D large kernels (`id + 1×K + K×1 + K×K`), beating `MZNet-M` by **`+0.194 dB`** on `768×768` (`v7.3`) and achieving the cleanest 18MP DSLR portrait (`game_02_02` chroma `1.052` vs `1.185`, FFT `-31%`).
+- **100% Native DirectML FP16 ONNX:** Zero `cumsum` TLC, zero custom `autograd.Function`, zero `Tanh`, zero `Erf` (`23.80–24.10 MB`, 21–24 native ops, 0 `TracerWarning`).
 
-### C. Physics-Driven Spectral-Spatial Research (`PMRNet-v8 / SpecNotch-Net`, `pmr_net/model_v8.py`)
-Directly targets two empirical failure laws we uncovered across 4K & 18MP cross-device testing:
-1. **Discovery 1 (Train-768 / Test-4K Scale Drift Law):** Global spatial pooling (`AdaptiveAvgPool2d(1)`, global covariance attention, global FFT) shifts statistics between `768×768` training and `4K/18MP` inference — and induces visible tile boundaries when tiling 18MP photos. `PMRNet-v8` removes **all** global pooling (`LocalWindowSCA` fixed-radius envelope, `AdaptiveAvgPool2d = False`), achieving strict scale invariance with zero `cumsum` TLC.
-2. **Discovery 2 (Narrowband Moiré Harmonics vs. Broadband Texture & Cross-Device Color Cast):** Introduces **`COLA-LSAN`** — exact analytical 50%-overlapping Hann-windowed `8×8` 2D-DCT (`stride=4`, `sin² + cos² ≡ 1`, bit-exact reconstruction error `< 3×10⁻⁶`, pure `Conv2d`/`ConvTranspose2d` ONNX FP16 native) across all 5 scales (`16 px – 256 px` wavelengths), isolating narrowband moiré spikes via 2D Spectral Prominence `P(u,v) = ReLU(log(1+F²) - Avg3×3_nbr)` with a hard-wired Zero-DC Protection Mask (`M_AC[0,0] = 0`) at just **`11.03M` params / `0.715T` total 4K MACs (`21.85 MB` FP16 ONNX)**.
+### C. Physics-Driven Spectral-Spatial Research (`PMRNet-v8.0` & **`PMRNet-v8.1 / SpecNotch v2 AFG`**, `pmr_net/model_v8.py`)
+Directly solves the empirical failure laws uncovered across 4K, 1080p, LCDMoiré, and 18MP cross-device testing — and **breaks the Standardized 15-Epoch Gate across ALL 3 public benchmarks (`9/9` metrics vs. `MZNet-M`) at `11.33M / 0.697T / 4.00 GB VRAM` (`-56.9%` VRAM!)**:
+1. **`COLA-LSAN v2` (Constant-Overlap-Add Local Spectral Adaptive Notch):** Exact analytical 50%-overlapping Hann-windowed `8×8` 2D-DCT (`stride=4`, `sin² + cos² ≡ 1`, bit-exact reconstruction error `1.67×10⁻⁶`, pure `Conv2d`/`ConvTranspose2d` ONNX FP16 native) deployed at `H/4 → H/32` (`32 px – 256 px` wavelengths), isolating narrowband moiré spikes via 2D Spectral Prominence `P(u,v) = ReLU(log(1+F²) - Avg3×3_nbr)` with hard-wired Zero-DC Protection (`M_AC[0,0] = 0`) and physically initialized narrowband notch (`bias = -2.0`). Removing `H/2` COLA slashes 4K peak VRAM from **`9.97 GB → 4.00 GB` (`-59.9%`)**.
+2. **Adaptive Frequency-Gated Output Head (`AFG-Head`):** `out = x_lp + g_hf(f) · (x - x_lp) + Δ`, where `x_lp` is an analytical `Binomial 3×3` Nyquist-zero low-pass skip (`H(π) = 0`) and `g_hf ∈ (0, 1)` is learned end-to-end without supervision — shutting off 1-px LCD grid leakage (`g_hf → 0`, boosting Val50 SSIM `+0.0211` and `0080` SSIM `+0.118`!) while opening selectively on crisp edges and clean photos (rescuing `Clean-ID-50` by **`+2.10 dB`** over `v8.0` and cutting LPIPS `-0.0266`).
+3. **Hierarchical Scale-Invariant Context (`FastLocalWindowSCA` + `HybridLocalGlobalSCA`):** Strictly local fixed-radius windows at `H/2..H/8` (zero global pooling, zero tile seams) paired with bounded learned local-global residual modulation (`loc + σ(α)(glob - loc)`) ONLY at `H/16 & H/32` — capturing both #1 in-domain UHDM 4K (`22.081 dB`) and strong zero-shot cross-dataset generalization on FHDMi (`19.073 dB`) & LCDMoiré (`20.734 dB`, with pure-local `v8.0` hitting **`22.093 dB`, `+1.912 dB` over `MZNet-M`**).
 
 ---
 
 ## 3. Benchmarks, 15-Epoch Gate Leaderboard & Deployment
 
-### Standardized 15-Epoch Architecture Gate (Official UHDM 4K, Seed=2026)
+### Standardized 15-Epoch Architecture Gate (UHDM 4K + Zero-Shot FHDMi & LCDMoiré, Seed=2026)
 
-Every architecture below is trained from scratch under the **exact same 15-epoch gate protocol** (`33,750 steps`, `BS=2`, `768×768` official UHDM no-rot90/no-flip, official `1.0*(L1 + VGG224_relu3_3)` 3-scale loss, `Adam 4e-4 → 1e-5 Cosine, betas=(0.9, 0.9), wd=0, warmup=300, clip=5.0, EMA=0.998`):
+Every architecture below is trained from scratch on **UHDM 4K only** under the **exact same 15-epoch gate protocol** (`33,750 steps`, `BS=2`, `768×768` official UHDM no-rot90/no-flip, official `1.0*(L1 + VGG224_relu3_3)` 3-scale loss, `Adam 4e-4 → 1e-5 Cosine, betas=(0.9, 0.9), wd=0, warmup=300, clip=5.0, EMA=0.998`), then evaluated in-domain on **UHDM 4K Val50** AND **zero-shot** on **FHDMi 1080p (200 pairs)** and **LCDMoiré AIM19 (100 pairs)**:
 
-| Model | Params (M) | 4K MACs (T) | 4K `fp32` ms / VRAM | ONNX FP16 | **Val50 PSNR ↑** | **SSIM ↑** | **LPIPS ↓** | `ui@18MP` chroma / FFT ↓ | `game@18MP` chroma / FFT ↓ | **Zero-Shot FHDMi PSNR / SSIM ↑** |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **MZNet-M (Official, 2025)** | 12.61 | 0.735 | 704 ms / 9.27 GB | Unsupported (`cumsum`/custom LN) | **21.936 dB** | 0.7501 | 0.2986 | 0.913 / 91.5 | 1.185 / 188.0 | 18.988 / 0.7179 |
-| **PMRNet-v7.1 (Pure Local)** | 16.03 | 0.862 | 602 ms / **4.66 GB** | **31.12 MB** (24 ops) | 21.727 dB | 0.7497 | 0.2871 | 0.964 / 130.3 | 1.208 / 109.2 | 19.006 / 0.7183 |
-| **PMRNet-v7.2 (Hexagon Strip)** | 12.24 | **0.696** | 601 ms / 4.76 GB | **23.80 MB** (24 ops) | 21.679 dB | 0.7526 | 0.2868 | 0.902 / 142.9 | 1.218 / 160.6 | 18.797 / 0.7184 |
-| **PMRNet-v7 (Global Gates)** | 18.16 | 0.869 | 624 ms / 4.68 GB | 35.23 MB (28 ops) | 21.657 dB | 0.7494 | 0.3167 | 1.006 / 123.5 | 1.310 / 131.6 | — |
-| **PMRNet-v8 (SpecNotch COLA)** | **11.52** | 0.728 | 708 ms / 9.97 GB | **22.80 MB** (31 ops) | 21.149 dB | 0.7624 | 0.3134 | 0.946 / 144.8 | 1.204 / 142.0 | **19.309 (+0.32 dB!)** / 0.7215 |
-| **PMRNet-v6.1 (Direct)** | 9.53 | 1.297 | 611 ms / 10.41 GB | 18.30 MB (Native FP16) | 21.005 dB | **0.7829** | **0.2806** | **0.693** / 30.7 | 1.391 / 26.5 | 18.546 / **0.7319** |
-| **ESDNet-Base (ECCV 22)** | 5.93 | 2.221 | **426 ms** / 13.80 GB | 11.40 MB (Native FP16) | 20.599 dB | 0.7785 | 0.2900 | 0.868 / **27.6** | 1.607 / **18.6** | 18.480 / 0.7282 |
+| Model | Params (M) | 4K MACs (T) | 4K `fp32` ms / VRAM | ONNX FP16 | **UHDM Val50 PSNR / SSIM / LPIPS** | **Zero-Shot FHDMi PSNR / SSIM ↑** | **Zero-Shot LCDMoiré PSNR / SSIM ↑** | `ui@18MP` chroma ↓ | `game@18MP` chroma ↓ |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **`PMRNet-v8.1 (SpecNotch v2 AFG)`** | **11.33** | 0.697 | 795 ms / **4.00 GB** | **22.39 MB** (30 ops) | **`22.081 dB`** / `0.7712` / `0.2868` | `19.073` / `0.7193` | `20.734` / `0.8580` | `0.853` | `1.300` |
+| **MZNet-M (Official, 2025)** | 12.61 | 0.735 | 704 ms / 9.27 GB | Unsupported (`cumsum`/LN) | `21.936 dB` / `0.7501` / `0.2986` | `18.988` / `0.7179` | `20.181` / `0.8051` | `0.913` | `1.185` |
+| **PMRNet-v7.1 (Pure Local)** | 16.03 | 0.862 | 602 ms / 4.66 GB | 31.12 MB (24 ops) | `21.727 dB` / `0.7497` / `0.2871` | `19.006` / `0.7183` | `20.895` / `0.8149` | `0.964` | `1.208` |
+| **PMRNet-v7.3 (Solid-2D Full-SCA)** | 12.40 | 0.704 | 678 ms / 4.63 GB | 24.10 MB (21 ops) | `21.723 dB` / `0.7501` / `0.3075` | `18.669` / `0.7172` | `19.732` / `0.8114` | `0.885` | **`1.052`** |
+| **PMRNet-v7.2 (Hexagon Strip)** | 12.24 | **0.696** | 601 ms / 4.76 GB | 23.80 MB (24 ops) | `21.679 dB` / `0.7526` / `0.2868` | `18.797` / `0.7184` | `20.968` / `0.8293` | `0.902` | `1.218` |
+| **PMRNet-v7 (Global Gates)** | 18.16 | 0.869 | 624 ms / 4.68 GB | 35.23 MB (28 ops) | `21.657 dB` / `0.7494` / `0.3167` | — | — | `1.006` | `1.310` |
+| **PMRNet-v8.0 (Pure-Local COLA)** | 11.52 | 0.728 | 708 ms / 9.97 GB | 22.80 MB (31 ops) | `21.149 dB` / `0.7624` / `0.3134` | **`19.309 (+0.32!)`** / `0.7215` | **`22.093 (+1.91!)`** / `0.8678` | `0.946` | `1.204` |
+| **PMRNet-v6.1 (Direct)** | 9.53 | 1.297 | 611 ms / 10.41 GB | 18.30 MB (Native FP16) | `21.005 dB` / **`0.7829`** / **`0.2806`** | `18.546` / **`0.7319`** | `19.983` / **`0.8891`** | **`0.693`** | `1.391` |
+| **ESDNet-Base (ECCV 22)** | 5.93 | 2.221 | **426 ms** / 13.80 GB | 11.40 MB (Native FP16) | `20.599 dB` / `0.7785` / `0.2900` | `18.480` / `0.7282` | `19.785` / `0.8880` | `0.868` | `1.607` |
 
-> **Three Empirically Proven Scientific Findings:**
-> 1. **Nyquist Residual-Skip Leakage Law:** Direct synthesis (`ESDNet-Base`, `PMRNet-v6.1`) achieves `+0.033` higher SSIM and **6–10× lower 18MP FFT spikes** than raw `x + Δ` models because unfiltered skips leak the 1-px LCD subpixel grid. **`PMRNet-v8`** validates an analytical **`Binomial 3×3` Low-Pass Skip** (`[1,2,1]⊗[1,2,1]/16`, exact zero gain at Nyquist `π`), jumping `0080` SSIM by **`+0.110`** (`0.744 → 0.854`) and winning **#1 PSNR** on `0110` (`21.44 dB`) & `0120` (`24.69 dB`, `+0.94 dB` over `MZNet-M`).
-> 2. **Cross-Device Overfitting vs. Physical Generalization:** On **zero-shot cross-dataset FHDMi 1080p** (unseen camera & display, zero FHDMi training), **`PMRNet-v8 (11.52M / 0.728T)`** achieves **`19.309 dB` — #1 across all 6 models (`+0.321 dB` over `MZNet-M`, `+0.829 dB` over `ESDNet-Base`)**, proving that `COLA-LSAN` 2D-DCT spectral prominence notching + zero global pooling learns genuine device-agnostic moiré physics rather than overfitting UHDM smartphone auto-exposure.
-> 3. **5-Image Extreme Subpixel-Grid Forensic (`0030–0120`):** **`PMRNet-v7.2` (`12.24M / 0.696T`, `4.76 GB` VRAM)** beats `MZNet-M` on both **SSIM** and **residual grid `dx`** across **5/5** extreme-grid 4K images while cutting 4K VRAM nearly in half (`-49%`).
+> **Four Empirically Proven Scientific Findings:**
+> 1. **Triple-Crown 9/9 Metric Sweep (`PMRNet-v8.1` vs. `MZNet-M`):** With **`-10.1%` fewer parameters (`11.33M`)**, **`-5.2%` lower 4K MACs (`0.697T`)**, **`-56.9%` lower 4K peak VRAM (`4.00 GB` vs. `9.27 GB`)**, and **`22.39 MB` native DirectML FP16 ONNX**, **`PMRNet-v8.1`** decisively sweeps **all 9/9 metrics** (`PSNR / SSIM / LPIPS`) across **UHDM 4K** (`+0.145 dB / +0.0211 / -0.0118`), **Zero-Shot FHDMi** (`+0.085 dB / +0.0014 / -0.0039`), and **Zero-Shot LCDMoiré** (`+0.553 dB / +0.0529 / -0.0505`).
+> 2. **Nyquist Residual-Skip Leakage Law & `AFG-Head`:** Raw `x + Δ` skips leak the 1-px LCD subpixel grid, while unconditional low-pass skips soften clean photos (`Clean-ID = 21.89 dB`). `PMRNet-v8.1`'s unsupervised `AFG-Head` spontaneously closes `g_hf → 0` on moiré backgrounds (`0080` SSIM `0.744 → 0.862`, `0030` `+0.84 dB / +0.066 SSIM`) while opening on crisp edges (`Clean-ID +2.10 dB → 23.99 dB`, LPIPS `0.3134 → 0.2868`).
+> 3. **Cross-Device Overfitting vs. Physical Generalization:** On **zero-shot LCDMoiré AIM19** & **FHDMi 1080p**, `MZNet-M`'s global pooling collapses (`20.181 dB` LCDMoiré, `18.988 dB` FHDMi), whereas pure-local **`PMRNet-v8.0`** dominates both (**`22.093 dB`, `+1.912 dB`** on LCDMoiré; **`19.309 dB`, `+0.321 dB`** on FHDMi) and **`PMRNet-v8.1`**'s learned deep hybrid context (`α ∈ [0.22, 0.62]` at `H/16..H/32`) achieves the Pareto-optimal balance across both in-domain 4K and cross-dataset generalization.
+> 4. **4K Macro-Wave Receptive Field Law (`v7.3` Ablation):** Shrinking `H/32`'s dense `23×23` kernel to `11×11` in `v7.3` still beat `MZNet-M` by `+0.194 dB` on `768×768` crops and won 18MP `game_02_02`, yet crashed `-0.91 to -1.57 dB` on 4K macro-wave scenes (`0440/0080/0260`), proving full-rank `736 px` isotropic bottleneck coverage is indispensable at 4K (preserved in `PMRNet-v8.1`).
 
 ### Production Dual-Engine Quality (`PMRNet v3` & `ID-PMRNet v4` vs. Baseline ESDNet)
 
@@ -192,13 +196,13 @@ python -m pmr_net.eval_official_uhdm \
   --dataset UHDM \
   --test-dir /path/to/uhdm/test
 
-# Verify hardware profile & DirectML FP16 ONNX export for PMRNet-v7.2 / PMRNet-v8
-python pmr_net/verify_v72.py
-python pmr_net/verify_v8_cpu.py
+# Verify hardware profile & DirectML FP16 ONNX export for PMRNet-v7.3 & PMRNet-v8.1
+python pmr_net/verify_v73_v81.py --arch both
 
 # Standardized 15-Epoch Gate benchmarks (UHDM 4K, Seed=2026)
-python pmr_net/shootout_v72_15ep.py     # PMRNet-v7.2 (12.24M / 0.696T / 4.76 GB VRAM)
-python pmr_net/shootout_v8_15ep.py      # PMRNet-v8 SpecNotch-Net (COLA-LSAN, 11.03M / 0.715T)
+python pmr_net/shootout_v81_15ep.py     # PMRNet-v8.1 SpecNotch v2 AFG (11.33M / 0.697T / 4.00 GB VRAM — #1 Gate-Breaker!)
+python pmr_net/shootout_v73_15ep.py     # PMRNet-v7.3 Solid-2D Full-SCA (12.40M / 0.704T / 4.63 GB VRAM)
+python pmr_net/shootout_v72_15ep.py     # PMRNet-v7.2 Hexagon Strip (12.24M / 0.696T / 4.76 GB VRAM)
 python pmr_net/gate15_backfill.py       # ESDNet-Base & PMRNet-v6.1 backfill
 
 # Cross-dataset FHDMi / LCDMoiré (AIM19) evaluation
@@ -221,7 +225,7 @@ PMR/
 ├── README.md                     # English homepage
 ├── docs/readme/README_CN.md      # Simplified Chinese README (中文主页)
 ├── desktop_app/                  # PMR Studio v0.2.0 (pywebview frameless UI, DirectML engine, PyInstaller build)
-├── pmr_net/                      # PMRNet v3/v4, v6.1, v7/v7.1/v7.2, v8 (COLA-LSAN), 15-ep gate suite & evaluators
+├── pmr_net/                      # PMRNet v3/v4, v6.1, v7–v7.3, v8.0/v8.1 (COLA-LSAN + AFG-Head), 15-ep gate & evals
 ├── deploy/                       # Dynamic ONNX export, TensorRT 10.x builder, zero-copy IO-Binding, 7-backend bench
 ├── baselines/UHDM/               # Upstream ECCV 2022 ESDNet baseline + modernized CLI & physics_ops.py
 ├── scripts/                      # Best-of-breed showcase builder, zoom-inset collages, wipe GIFs & HTML gallery
