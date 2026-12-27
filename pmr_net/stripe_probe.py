@@ -65,6 +65,45 @@ def measure_roi_moire(rgb_u8: np.ndarray, roi_norm: tuple[float, float, float, f
     }
 
 
+def measure_roi_bands(rgb_u8: np.ndarray, roi_norm: tuple[float, float, float, float]) -> dict[str, float]:
+    """Frequency-band decomposed moiré probe separating Macro Crisscross (12-100px) from Fabric/Grid (2-12px)."""
+    base = measure_roi_moire(rgb_u8, roi_norm)
+    h, w = rgb_u8.shape[:2]
+    y0, y1 = int(round(h * roi_norm[0])), int(round(h * roi_norm[1]))
+    x0, x1 = int(round(w * roi_norm[2])), int(round(w * roi_norm[3]))
+    patch = rgb_u8[y0:y1, x0:x1].astype(np.float32)
+    y = 0.299 * patch[:, :, 0] + 0.587 * patch[:, :, 1] + 0.114 * patch[:, :, 2]
+    y = y - y.mean()
+    ph, pw = y.shape
+    win = np.outer(np.hanning(ph), np.hanning(pw)).astype(np.float32)
+    mag = np.abs(np.fft.fftshift(np.fft.fft2(y * win)))
+    power = mag * mag
+    fy = np.fft.fftshift(np.fft.fftfreq(ph))
+    fx = np.fft.fftshift(np.fft.fftfreq(pw))
+    FX, FY = np.meshgrid(fx, fy)
+    fr = np.sqrt(FX * FX + FY * FY)
+    norm = float(ph * pw * np.mean(win * win))
+
+    m_macro = (fr >= 0.01) & (fr <= 1.0 / 12.0)
+    m_mid = (fr > 1.0 / 12.0) & (fr <= 0.20)
+    m_fine = fr > 0.20
+
+    def _rms(mask):
+        return round(float(np.sqrt(power[mask].sum() / (norm * ph * pw))), 3)
+
+    def _peak(mask):
+        vals = mag[mask]
+        return round(float(vals.max() / (np.median(vals) + 1e-6)), 2)
+
+    return {
+        **base,
+        "macro_12_100px_rms": _rms(m_macro),
+        "macro_12_100px_peak": _peak(m_macro),
+        "mid_5_12px_rms": _rms(m_mid),
+        "fine_2_5px_rms": _rms(m_fine),
+    }
+
+
 def load_rgb(p: Path) -> np.ndarray:
     with Image.open(p) as im:
         return np.asarray(ImageOps.exif_transpose(im).convert("RGB"), dtype=np.uint8)

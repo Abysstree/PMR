@@ -1118,3 +1118,384 @@ def build_pmrnet_v74(
         bot_k=bot_k,
         strip_ks=strip_ks,
     )
+
+
+class _FastLocalSCA(nn.Module):
+    """Pure-spatial 0.5x envelope separable local SCA (ONNX FP16 native, zero global pooling, zero cumsum)."""
+
+    def __init__(self, c: int, win_k: int = 15, downsample: bool = True):
+        super().__init__()
+        self.downsample = downsample
+        eff_k = max(3, (win_k // 2) | 1) if downsample else win_k
+        pad = eff_k // 2
+        self.pool_h = nn.AvgPool2d(kernel_size=(1, eff_k), stride=1, padding=(0, pad), count_include_pad=False)
+        self.pool_v = nn.AvgPool2d(kernel_size=(eff_k, 1), stride=1, padding=(pad, 0), count_include_pad=False)
+        self.proj = nn.Conv2d(c, c, kernel_size=1, bias=True)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        if self.downsample:
+            env = F.avg_pool2d(x, kernel_size=2, stride=2)
+            env = self.proj(self.pool_v(self.pool_h(env)))
+            env = F.interpolate(env, size=x.shape[-2:], mode="bilinear", align_corners=False)
+            return x * env
+        return x * self.proj(self.pool_v(self.pool_h(x)))
+
+
+class _HybridSpatialSCA(nn.Module):
+    """ONNX-Native Differentiable TLC Replacement for H/8..H/32 (`loc + sigmoid(alpha) * (glob - loc)`).
+
+    Computes the smooth local-global illumination envelope at 0.5x resolution when `downsample=True`
+    (`H/8, H/16`), preserving exact global mean & physical window radius while cutting SCA MACs by 4x!
+    """
+
+    def __init__(
+        self,
+        c: int,
+        win_k: int = 23,
+        init_glob_logit: float = -1.5,
+        bottleneck_r: int | None = None,
+        downsample: bool = True,
+    ):
+        super().__init__()
+        self.downsample = downsample
+        eff_k = max(3, (win_k // 2) | 1) if downsample else win_k
+        pad = eff_k // 2
+        self.pool_h = nn.AvgPool2d(kernel_size=(1, eff_k), stride=1, padding=(0, pad), count_include_pad=False)
+        self.pool_v = nn.AvgPool2d(kernel_size=(eff_k, 1), stride=1, padding=(pad, 0), count_include_pad=False)
+        self.glob_logit = nn.Parameter(torch.tensor(init_glob_logit, dtype=torch.float32))
+        if bottleneck_r is not None and bottleneck_r < c:
+            self.proj = nn.Sequential(
+                nn.Conv2d(c, bottleneck_r, kernel_size=1, bias=False),
+                nn.Conv2d(bottleneck_r, c, kernel_size=1, bias=True),
+            )
+        else:
+            self.proj = nn.Conv2d(c, c, kernel_size=1, bias=True)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        if self.downsample:
+            env = F.avg_pool2d(x, kernel_size=2, stride=2)
+            loc = self.pool_v(self.pool_h(env))
+            glob = env.mean(dim=(2, 3), keepdim=True)
+            w = self.proj(loc + torch.sigmoid(self.glob_logit) * (glob - loc))
+            return x * F.interpolate(w, size=x.shape[-2:], mode="bilinear", align_corners=False)
+        loc = self.pool_v(self.pool_h(x))
+        glob = x.mean(dim=(2, 3), keepdim=True)
+        ctx = loc + torch.sigmoid(self.glob_logit) * (glob - loc)
+        return x * self.proj(ctx)
+
+
+class _HybridSpatialNAFRefine(nn.Module):
+    """Optimal-Order FFSC skip refiner using `_FastLocalSCA` (`H/2, H/4`) or `_HybridSpatialSCA` (`H/8, H/16`)."""
+
+    def __init__(self, c: int, win_k: int = 15, use_hybrid: bool = False, ds_sca: bool = True):
+        super().__init__()
+        dw_ch = c * 2
+        self.norm1 = ChannelLayerNorm2d(c, eps=1e-6)
+        self.conv1 = nn.Conv2d(c, dw_ch, kernel_size=1, bias=True)
+        self.conv2 = nn.Conv2d(dw_ch, dw_ch, kernel_size=3, padding=1, groups=dw_ch, bias=True)
+        self.sg = _SimpleGate()
+        self.sca = _HybridSpatialSCA(c, win_k=win_k) if use_hybrid else _FastLocalSCA(c, win_k=win_k, downsample=ds_sca)
+        self.conv3 = nn.Conv2d(c, c, kernel_size=1, bias=True)
+
+        self.norm2 = ChannelLayerNorm2d(c, eps=1e-6)
+        self.conv4 = nn.Conv2d(c, dw_ch, kernel_size=1, bias=True)
+        self.conv5 = nn.Conv2d(c, c, kernel_size=1, bias=True)
+
+        self.beta = nn.Parameter(torch.zeros(1, c, 1, 1))
+        self.gamma = nn.Parameter(torch.zeros(1, c, 1, 1))
+
+    def forward(self, inp: torch.Tensor) -> torch.Tensor:
+        x = self.sg(self.conv2(self.conv1(self.norm1(inp))))
+        x = self.conv3(self.sca(x))
+        y = inp + x * self.beta
+        x = self.conv5(self.sg(self.conv4(self.norm2(y))))
+        return y + x * self.gamma
+
+
+class _HybridSpatialFFSC(nn.Module):
+    """Bidirectional Optimal-Order Factorized FFSC with ONNX-native scale-invariant skip refinement."""
+
+    def __init__(
+        self,
+        enc_dims: tuple[int, int, int, int],
+        out_ch: int,
+        target_idx: int,
+        win_k: int = 15,
+        use_hybrid: bool = False,
+        ds_sca: bool = True,
+    ):
+        super().__init__()
+        self.target_idx = target_idx
+        self.projs = nn.ModuleList([nn.Conv2d(c, out_ch, kernel_size=1, bias=True) for c in enc_dims])
+        self.refine = _HybridSpatialNAFRefine(out_ch, win_k=win_k, use_hybrid=use_hybrid, ds_sca=ds_sca)
+
+    def forward(self, encs: list[torch.Tensor]) -> torch.Tensor:
+        target_hw = encs[self.target_idx].shape[-2:]
+        fused = None
+        for idx, (feat, proj) in enumerate(zip(encs, self.projs)):
+            if idx < self.target_idx:
+                p = proj(F.interpolate(feat, size=target_hw, mode="bilinear", align_corners=False))
+            elif idx > self.target_idx:
+                p = F.interpolate(proj(feat), size=target_hw, mode="bilinear", align_corners=False)
+            else:
+                p = proj(feat)
+            fused = p if fused is None else (fused + p)
+        return self.refine(fused)
+
+
+class AAMSDABv5(nn.Module):
+    """PMRNet-v7.5 Core Block: exact v7.4 Solid-2D rainbow-killer mixer + ONNX-native Differentiable TLC SCA."""
+
+    def __init__(
+        self,
+        c: int,
+        strip_k: int = 19,
+        win_k: int = 15,
+        use_d4: bool = True,
+        use_hybrid: bool = False,
+        ds_sca: bool = True,
+        init_glob_logit: float = -1.5,
+    ):
+        super().__init__()
+        dw_ch = c * 2
+        q = c // 2
+        pad_s = strip_k // 2
+        g_cc = max(1, q // 4)
+
+        self.norm1 = ChannelLayerNorm2d(c, eps=1e-6)
+        self.conv1 = nn.Conv2d(c, dw_ch, kernel_size=1, bias=True)
+        self.conv2 = nn.Conv2d(dw_ch, dw_ch, kernel_size=3, padding=1, groups=dw_ch, bias=True)
+
+        self.b_cc = nn.Conv2d(q, q, kernel_size=3, padding=1, groups=g_cc, bias=True)
+        self.b_d5 = nn.Conv2d(q, q, kernel_size=5, padding=2, groups=q, bias=True)
+        self.b_d3 = nn.Conv2d(q, q, kernel_size=3, padding=3, dilation=3, groups=q, bias=True)
+
+        self.b_sh = nn.Conv2d(c, c, kernel_size=(1, strip_k), padding=(0, pad_s), groups=c, bias=True)
+        self.b_sv = nn.Conv2d(c, c, kernel_size=(strip_k, 1), padding=(pad_s, 0), groups=c, bias=True)
+        self.b_d4 = nn.Conv2d(c, c, kernel_size=3, padding=4, dilation=4, groups=c, bias=True) if use_d4 else None
+
+        if use_hybrid:
+            self.sca = _HybridSpatialSCA(
+                c, win_k=win_k, init_glob_logit=init_glob_logit, bottleneck_r=(96 if c >= 256 else None)
+            )
+        else:
+            self.sca = _FastLocalSCA(c, win_k=win_k, downsample=ds_sca)
+        self.lka = _LinearLKA(c)
+        self.conv3 = nn.Conv2d(c, c, kernel_size=1, bias=True)
+
+        self.norm2 = ChannelLayerNorm2d(c, eps=1e-6)
+        self.conv4 = nn.Conv2d(c, dw_ch, kernel_size=1, bias=True)
+        self.sg = _SimpleGate()
+        self.conv5 = nn.Conv2d(c, c, kernel_size=1, bias=True)
+
+        self.beta = nn.Parameter(torch.zeros(1, c, 1, 1))
+        self.gamma = nn.Parameter(torch.zeros(1, c, 1, 1))
+        self._q = q
+        self._c = c
+
+    def forward(self, inp: torch.Tensor) -> torch.Tensor:
+        x = self.conv2(self.conv1(self.norm1(inp)))
+        x_cc, x_iso, x_b = x.split([self._q, self._q, self._c], dim=1)
+        x1 = torch.cat([x_cc + self.b_cc(x_cc), x_iso + self.b_d5(x_iso) + self.b_d3(x_iso)], dim=1)
+        h_out = self.b_sh(x_b)
+        x2 = x_b + h_out + self.b_sv(x_b + h_out)
+        if self.b_d4 is not None:
+            x2 = x2 + self.b_d4(x_b)
+        x = x1 * x2
+        y = inp + self.conv3(self.sca(x) + self.lka(x)) * self.beta
+
+        f = self.conv5(self.sg(self.conv4(self.norm2(y))))
+        return y + f * self.gamma
+
+
+class _Full23HybridMSLKBBottleneck(nn.Module):
+    """H/32 Full Dense 23x23 Isotropic MSLKB + Hybrid Local-Global SCA + Pure SimpleGate FFN."""
+
+    def __init__(self, dim: int, k_size: int = 23, win_k: int = 23):
+        super().__init__()
+        pad = k_size // 2
+        self.norm1 = ChannelLayerNorm2d(dim, eps=1e-6)
+        self.in_conv = nn.Sequential(nn.Conv2d(dim, dim, kernel_size=1, bias=True), nn.SiLU(inplace=True))
+        self.dw_3 = nn.Conv2d(dim, dim, kernel_size=3, padding=1, groups=dim, bias=True)
+        self.dw_h = nn.Conv2d(dim, dim, kernel_size=(1, k_size), padding=(0, pad), groups=dim, bias=True)
+        self.dw_v = nn.Conv2d(dim, dim, kernel_size=(k_size, 1), padding=(pad, 0), groups=dim, bias=True)
+        self.dw_sq = nn.Conv2d(dim, dim, kernel_size=k_size, padding=pad, groups=dim, bias=True)
+        self.dw_1 = nn.Conv2d(dim, dim, kernel_size=1, groups=dim, bias=True)
+        self.sca = _HybridSpatialSCA(dim, win_k=win_k, init_glob_logit=-1.1, bottleneck_r=dim // 4, downsample=False)
+        self.out_conv = nn.Conv2d(dim, dim, kernel_size=1, bias=True)
+        self.beta1 = nn.Parameter(torch.zeros(1, dim, 1, 1))
+
+        self.norm2 = ChannelLayerNorm2d(dim, eps=1e-6)
+        self.conv4 = nn.Conv2d(dim, dim * 2, kernel_size=1, bias=True)
+        self.sg = _SimpleGate()
+        self.conv5 = nn.Conv2d(dim, dim, kernel_size=1, bias=True)
+        self.gamma = nn.Parameter(torch.zeros(1, dim, 1, 1))
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        h = self.dw_3(self.in_conv(self.norm1(x)))
+        h = h + self.dw_h(h) + self.dw_v(h) + self.dw_sq(h) + self.dw_1(h) + self.sca(h)
+        x = x + self.out_conv(F.silu(h)) * self.beta1
+
+        f = self.conv5(self.sg(self.conv4(self.norm2(x))))
+        return x + f * self.gamma
+
+
+class PMRNetV75(nn.Module):
+    """PMRNet-v7.5: Paper 1 Pure-Spatial Gate-Breaker (Exact v7.4 + ONNX-Native Differentiable TLC).
+
+    100% pure spatial (ZERO DCT/COLA, cleanly separated from Paper 2):
+    - Retains v7.4's full `(2, 2, 4, 6)` deep cross-chromatic Solid-2D capacity & `23x23` H/32
+      (proven #1 on LCDMoiré 000023 neon spirals, 18MP `ui_01_01`, & neutral `game_02_02` skin).
+    - Cures v7.4's `-0.075 dB` global-SCA gray-darkening drift by replacing global `mean` SCA with
+      `_FastLocalSCA (H/2, H/4)` + `_HybridSpatialSCA (H/8, H/16, H/32)`.
+    - `12.41M / 0.704T / ~4.5 GB VRAM / ~24.1 MB FP16 ONNX`.
+    """
+
+    def __init__(
+        self,
+        width: int = 32,
+        enc_blk_nums: tuple[int, int, int, int] = (2, 2, 4, 6),
+        dec_blk_nums: tuple[int, int, int, int] = (6, 4, 2, 2),
+        bot_blocks: int = 1,
+        bot_k: int = 23,
+        strip_ks: tuple[int, int, int, int] = (9, 15, 19, 21),
+        win_ks: tuple[int, int, int, int] = (15, 15, 19, 23),
+    ):
+        super().__init__()
+        enc_dims = (width, width * 2, width * 4, width * 8)
+        bot_dim = width * 16
+
+        self.intro = nn.Conv2d(12, width, kernel_size=3, padding=1, bias=True)
+
+        self.encoders = nn.ModuleList()
+        self.downs = nn.ModuleList()
+        for idx, (c, num, sk, wk) in enumerate(zip(enc_dims, enc_blk_nums, strip_ks, win_ks)):
+            use_hyb = idx >= 2  # Strictly local at H/2, H/4; Hybrid local-global at H/8, H/16
+            init_lg = -1.5 if idx == 2 else -1.1
+            self.encoders.append(
+                nn.Sequential(
+                    *[
+                        AAMSDABv5(
+                            c,
+                            strip_k=sk,
+                            win_k=wk,
+                            use_d4=(idx >= 1),
+                            use_hybrid=use_hyb,
+                            ds_sca=(idx <= 1),
+                            init_glob_logit=init_lg,
+                        )
+                        for _ in range(num)
+                    ]
+                )
+            )
+            self.downs.append(nn.Conv2d(c, c * 2, kernel_size=2, stride=2, bias=True))
+
+        self.bot = nn.Sequential(*[_Full23HybridMSLKBBottleneck(bot_dim, k_size=bot_k, win_k=23) for _ in range(bot_blocks)])
+
+        self.ffscs = nn.ModuleList(
+            [
+                _HybridSpatialFFSC(enc_dims, enc_dims[3], target_idx=3, win_k=win_ks[3], use_hybrid=True, ds_sca=False),
+                _HybridSpatialFFSC(enc_dims, enc_dims[2], target_idx=2, win_k=win_ks[2], use_hybrid=True, ds_sca=False),
+                _HybridSpatialFFSC(enc_dims, enc_dims[1], target_idx=1, win_k=win_ks[1], use_hybrid=False, ds_sca=True),
+                _HybridSpatialFFSC(enc_dims, enc_dims[0], target_idx=0, win_k=win_ks[0], use_hybrid=False, ds_sca=True),
+            ]
+        )
+
+        self.ups = nn.ModuleList()
+        self.reduces = nn.ModuleList()
+        self.decoders = nn.ModuleList()
+        dec_dims = (enc_dims[3], enc_dims[2], enc_dims[1], enc_dims[0])
+        dec_sks = (strip_ks[3], strip_ks[2], strip_ks[1], strip_ks[0])
+        dec_wks = (win_ks[3], win_ks[2], win_ks[1], win_ks[0])
+        in_c = bot_dim
+        for idx, (c, num, sk, wk) in enumerate(zip(dec_dims, dec_blk_nums, dec_sks, dec_wks)):
+            use_hyb = idx <= 1  # H/16 & H/8 hybrid; H/4 & H/2 strictly local
+            init_lg = -1.1 if idx == 0 else -1.5
+            self.ups.append(nn.Sequential(nn.Conv2d(in_c, in_c * 2, kernel_size=1, bias=False), nn.PixelShuffle(2)))
+            self.reduces.append(nn.Conv2d(c * 2, c, kernel_size=1, bias=True))
+            self.decoders.append(
+                nn.Sequential(
+                    *[
+                        AAMSDABv5(
+                            c,
+                            strip_k=sk,
+                            win_k=wk,
+                            use_d4=(idx <= 2),
+                            use_hybrid=use_hyb,
+                            ds_sca=(idx >= 2),
+                            init_glob_logit=init_lg,
+                        )
+                        for _ in range(num)
+                    ]
+                )
+            )
+            in_c = c
+
+        self.head_h4 = nn.Conv2d(enc_dims[2], 12, kernel_size=3, padding=1, bias=True)
+        self.head_h2 = nn.Conv2d(enc_dims[1], 12, kernel_size=3, padding=1, bias=True)
+        self.final_refine = AAMSDABv5(
+            width, strip_k=strip_ks[0], win_k=win_ks[0], use_d4=False, use_hybrid=False, ds_sca=True
+        )
+        self.ending = nn.Conv2d(width, 12, kernel_size=3, padding=1, bias=True)
+
+        self.hf_gate = nn.Conv2d(width, 4, kernel_size=3, padding=1, bias=True)
+        nn.init.zeros_(self.hf_gate.weight)
+        nn.init.constant_(self.hf_gate.bias, 1.5)
+
+        k1 = torch.tensor([1.0, 2.0, 1.0], dtype=torch.float32) / 4.0
+        k2 = (k1[:, None] * k1[None, :]).view(1, 1, 3, 3).repeat(3, 1, 1, 1)
+        self.register_buffer("aa_skip_kernel", k2, persistent=False)
+
+    def forward(self, x: torch.Tensor, return_gate: bool = False):
+        f = self.intro(F.pixel_unshuffle(x, 2))
+
+        encs: list[torch.Tensor] = []
+        for enc, down in zip(self.encoders, self.downs):
+            f = enc(f)
+            encs.append(f)
+            f = down(f)
+
+        f = self.bot(f)
+
+        out_3 = None
+        out_2 = None
+        for idx, (up, red, dec, ffsc) in enumerate(zip(self.ups, self.reduces, self.decoders, self.ffscs)):
+            skip = ffsc(encs)
+            f = dec(red(torch.cat([up(f), skip], dim=1)))
+            if idx == 1:
+                out_3 = F.pixel_shuffle(self.head_h4(f), 2)
+            elif idx == 2:
+                out_2 = F.pixel_shuffle(self.head_h2(f), 2)
+
+        f = self.final_refine(f)
+        x_lp = F.conv2d(F.pad(x, (1, 1, 1, 1), mode="reflect"), self.aa_skip_kernel, groups=3)
+        g_hf = torch.sigmoid(F.pixel_shuffle(self.hf_gate(f), 2))
+        out_1 = x_lp + g_hf * (x - x_lp) + F.pixel_shuffle(self.ending(f), 2)
+
+        if not self.training:
+            out_1 = out_1.clamp(0.0, 1.0)
+            out_2 = out_2.clamp(0.0, 1.0)
+            out_3 = out_3.clamp(0.0, 1.0)
+        if return_gate:
+            return out_1, out_2, out_3, g_hf
+        return out_1, out_2, out_3
+
+
+def build_pmrnet_v75(
+    width: int = 32,
+    enc_blk_nums: tuple[int, int, int, int] = (2, 2, 4, 6),
+    dec_blk_nums: tuple[int, int, int, int] = (6, 4, 2, 2),
+    bot_blocks: int = 1,
+    bot_k: int = 23,
+    strip_ks: tuple[int, int, int, int] = (9, 15, 19, 21),
+    win_ks: tuple[int, int, int, int] = (15, 15, 19, 23),
+) -> PMRNetV75:
+    return PMRNetV75(
+        width=width,
+        enc_blk_nums=enc_blk_nums,
+        dec_blk_nums=dec_blk_nums,
+        bot_blocks=bot_blocks,
+        bot_k=bot_k,
+        strip_ks=strip_ks,
+        win_ks=win_ks,
+    )

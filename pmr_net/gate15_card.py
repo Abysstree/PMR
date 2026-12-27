@@ -93,11 +93,13 @@ def rebuild_leaderboard() -> Path:
         ("pmrnet_v71_15ep", "`PMRNet-v7.1 (Pure Local)` — `exp19_v71_local_15ep`"),
         ("pmrnet_v72_15ep", "`PMRNet-v7.2 (Hexagon Strip, <=12.6M / <=0.73T)` — `exp20_v72_hexagon_15ep`"),
         ("pmrnet_v73_15ep", "`PMRNet-v7.3 (Solid-2D Full-SCA, Paper 1 Ablation)` — `exp23_v73_solid2d_15ep`"),
-        ("pmrnet_v74_15ep", "`PMRNet-v7.4 (Solid-2D Full23 AFG, Paper 1 Gate-Breaker)` — `exp25_v74_afg_15ep`"),
+        ("pmrnet_v74_15ep", "`PMRNet-v7.4 (Solid-2D Full23 AFG, Controlled Ablation)` — `exp25_v74_afg_15ep`"),
+        ("pmrnet_v75_15ep", "`PMRNet-v7.5 (Pure-Spatial Diff-TLC Full23 AFG, Paper 1 Gate-Breaker)` — `exp29_v75_difftlc_15ep`"),
         ("esdnet_base_15ep", "`ESDNet-Base (ECCV 22)` — *backfill under exact 15-ep gate (`4e-4 -> 1e-5`)*"),
         ("pmrnet_v61_15ep", "`PMRNet-v6.1 (Direct)` — *backfill under exact 15-ep gate (`4e-4 -> 1e-5`)*"),
         ("pmrnet_v8_15ep", "`PMRNet-v8 (COLA-LSAN Physics Spectral Notch)` — `exp22_v8_specnotch_15ep`"),
         ("pmrnet_v81_15ep", "`PMRNet-v8.1 (SpecNotch v2: AFG-Head + Hybrid Context + Half VRAM)` — `exp24_v81_specnotch_15ep`"),
+        ("pmrnet_v82_15ep", "`PMRNet-v8.2 (SpecNotch v3: Macro-COLA H/8..32 + H/16 6x6 + WB Anchor)` — `exp30_v82_specnotch_15ep`"),
     ]
     lines += [
         "",

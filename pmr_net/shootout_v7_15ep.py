@@ -21,6 +21,7 @@ import argparse
 import importlib.util
 import json
 import math
+import random
 import sys
 import time
 from pathlib import Path
@@ -152,6 +153,11 @@ def train_15ep(
     epochs: int = 15,
     lr: float = 4e-4,
     min_lr: float = 1e-5,
+    resume: bool = False,
+    max_hours: float | None = None,
+    pause_file: Path | None = None,
+    save_every_epoch: bool = True,
+    milestone_epochs: tuple[int, ...] = (),
 ) -> tuple[torch.nn.Module, dict]:
     seed_all(2026)
     model = model.to(device).train()
@@ -167,20 +173,53 @@ def train_15ep(
     ssim_fn = OfficialUHDMSSIM().to(device)
     lpips_fn = lpips.LPIPS(net="alex").to(device).eval()
 
-    # Compile PMRNet-v7 (pure algebraic); MZNet-M uses custom autograd LayerNormFunction -> eager bf16 is faster/safer
-    train_m = model if is_mz else torch.compile(model)
-
     total_steps = epochs * len(loader)
     warmup_steps = 300
     step = 0
-    t_start = time.perf_counter()
+    start_ep = 1
+    prior_wall_s = 0.0
     ep_logs = []
 
+    resume_path = OUT_DIR / f"{name}_{epochs}ep_resume.pth"
+    if pause_file is None:
+        pause_file = OUT_DIR / "PAUSE"
+
+    if resume and resume_path.is_file():
+        rck = torch.load(str(resume_path), map_location="cpu", weights_only=False)
+        model.load_state_dict(rck["model"])
+        ema.ema.load_state_dict(rck["ema"])
+        opt.load_state_dict(rck["opt"])
+        for st in opt.state.values():
+            for k, v in st.items():
+                if isinstance(v, torch.Tensor):
+                    st[k] = v.to(device)
+        step = int(rck["step"])
+        start_ep = int(rck["epoch"]) + 1
+        prior_wall_s = float(rck.get("wall_s", 0.0))
+        ep_logs = list(rck.get("ep_logs", []))
+        if "rng_py" in rck:
+            random.setstate(rck["rng_py"])
+            np.random.set_state(rck["rng_np"])
+            torch.set_rng_state(rck["rng_torch"])
+            if torch.cuda.is_available() and "rng_cuda" in rck:
+                torch.cuda.set_rng_state_all(rck["rng_cuda"])
+        print(
+            f"[Resume] Loaded {resume_path.name} -> continuing at Ep {start_ep:02d}/{epochs} "
+            f"(step={step}/{total_steps}, prior_wall={prior_wall_s:.0f}s)",
+            flush=True,
+        )
+
+    # Compile PMRNet-v7/v8 (pure algebraic); MZNet-M uses custom autograd LayerNormFunction -> eager bf16 is faster/safer
+    train_m = model if is_mz else torch.compile(model)
+    t_session = time.perf_counter()
+    paused = False
+
     print(
-        f"\n================ 15-EP HEAD-TO-HEAD [{name}] Params={n_params:.3f}M | Steps={total_steps} ================",
+        f"\n================ {epochs}-EP HEAD-TO-HEAD [{name}] Params={n_params:.3f}M | Steps={total_steps} ================",
         flush=True,
     )
-    for ep in range(1, epochs + 1):
+    eval_epochs = set((2, 5, 10, epochs)) | set(milestone_epochs)
+    for ep in range(start_ep, epochs + 1):
         model.train()
         t_ep = time.perf_counter()
         sum_loss = sum_l1 = sum_vgg = 0.0
@@ -232,7 +271,7 @@ def train_15ep(
             "nan_skip": n_skip,
             "ep_s": round(ep_s, 1),
         }
-        if ep in (2, 5, 10, epochs):
+        if ep in eval_epochs:
             ev = eval_val50(ema.ema, is_mz, val50_pairs, device, ssim_fn, lpips_fn)
             row["eval"] = ev
             print(
@@ -249,7 +288,64 @@ def train_15ep(
             )
         ep_logs.append(row)
 
-    wall_s = round(time.perf_counter() - t_start, 1)
+        total_wall_s = round(prior_wall_s + (time.perf_counter() - t_session), 1)
+        if save_every_epoch and ep < epochs:
+            atomic_torch_save(
+                {
+                    "arch": name,
+                    "epochs": epochs,
+                    "epoch": ep,
+                    "step": step,
+                    "wall_s": total_wall_s,
+                    "model": model.state_dict(),
+                    "ema": ema.ema.state_dict(),
+                    "opt": opt.state_dict(),
+                    "ep_logs": ep_logs,
+                    "rng_py": random.getstate(),
+                    "rng_np": np.random.get_state(),
+                    "rng_torch": torch.get_rng_state(),
+                    "rng_cuda": torch.cuda.get_rng_state_all() if torch.cuda.is_available() else [],
+                },
+                resume_path,
+            )
+        if ep in milestone_epochs and ep < epochs:
+            atomic_torch_save(
+                {
+                    "arch": name,
+                    "epochs": epochs,
+                    "epoch": ep,
+                    "steps": step,
+                    "model": model.state_dict(),
+                    "ema": ema.ema.state_dict(),
+                    "ep_logs": ep_logs,
+                },
+                OUT_DIR / f"{name}_ep{ep:03d}.pth",
+            )
+
+        # Graceful lossless pause check (frees 100% GPU VRAM after cleanly saving this epoch!)
+        session_h = (time.perf_counter() - t_session) / 3600.0
+        if ep < epochs and ((pause_file is not None and pause_file.is_file()) or (max_hours is not None and session_h >= max_hours)):
+            reason = f"PAUSE file ({pause_file})" if (pause_file and pause_file.is_file()) else f"max_hours={max_hours:.2f}h reached"
+            print(f"[PAUSED LOSSLESSLY] {name} cleanly stopped after Ep {ep:02d}/{epochs} ({reason}). Re-run with --resume.", flush=True)
+            paused = True
+            break
+
+    wall_s = round(prior_wall_s + (time.perf_counter() - t_session), 1)
+    if paused:
+        eval_cpu = ema.ema.cpu().eval()
+        del model, train_m, opt, loss_fn, lpips_fn, ssim_fn
+        torch.cuda.empty_cache()
+        return eval_cpu, {
+            "name": name,
+            "params_M": round(n_params, 3),
+            "steps": step,
+            "train_wall_s": wall_s,
+            "paused": True,
+            "completed_epoch": ep_logs[-1]["epoch"] if ep_logs else 0,
+            "resume_path": str(resume_path),
+            "ep_logs": ep_logs,
+        }
+
     atomic_torch_save(
         {
             "arch": name,
@@ -260,13 +356,16 @@ def train_15ep(
             "ema": ema.ema.state_dict(),
             "ep_logs": ep_logs,
         },
-        OUT_DIR / f"{name}_15ep.pth",
+        OUT_DIR / f"{name}_{epochs}ep.pth",
     )
+    if resume_path.is_file():
+        resume_path.unlink()
     res = {
         "name": name,
         "params_M": round(n_params, 3),
         "steps": step,
         "train_wall_s": wall_s,
+        "paused": False,
         "final_eval": ep_logs[-1]["eval"],
         "ep_logs": ep_logs,
     }

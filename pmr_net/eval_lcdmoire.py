@@ -28,8 +28,8 @@ sys.path.insert(0, str(REPO_ROOT / "baselines" / "UHDM"))
 from demo_test import build_model as build_esdnet  # noqa: E402
 from pmr_net.eval_official_uhdm import OfficialUHDMSSIM, _official_psnr  # noqa: E402
 from pmr_net.model_v6 import build_pmrnet_v6  # noqa: E402
-from pmr_net.model_v7 import build_pmrnet_v7, build_pmrnet_v72, build_pmrnet_v73, build_pmrnet_v74  # noqa: E402
-from pmr_net.model_v8 import build_pmrnet_v8, build_pmrnet_v81  # noqa: E402
+from pmr_net.model_v7 import build_pmrnet_v7, build_pmrnet_v72, build_pmrnet_v73, build_pmrnet_v74, build_pmrnet_v75  # noqa: E402
+from pmr_net.model_v8 import build_pmrnet_v8, build_pmrnet_v81, build_pmrnet_v82  # noqa: E402
 from pmr_net.shootout_v7_15ep import build_official_mznet_m, run_pad32  # noqa: E402
 
 
@@ -104,10 +104,14 @@ def load_arch(arch: str, ckpt_path: Path, device: torch.device) -> tuple[torch.n
         m = build_pmrnet_v73(**cfg)
     elif arch == "pmrnet_v74":
         m = build_pmrnet_v74(**cfg)
+    elif arch == "pmrnet_v75":
+        m = build_pmrnet_v75(**cfg)
     elif arch == "pmrnet_v8":
         m = build_pmrnet_v8(**cfg)
     elif arch == "pmrnet_v81":
         m = build_pmrnet_v81(**cfg)
+    elif arch == "pmrnet_v82":
+        m = build_pmrnet_v82(**cfg)
     else:
         raise ValueError(f"Unknown arch: {arch}")
     m.load_state_dict(sd, strict=True)
@@ -160,10 +164,12 @@ def main():
         ("pmrnet_v72_15ep", "pmrnet_v72", ckpt_dir / "pmrnet_v72_15ep.pth"),
         ("pmrnet_v73_15ep", "pmrnet_v73", ckpt_dir / "pmrnet_v73_15ep.pth"),
         ("pmrnet_v74_15ep", "pmrnet_v74", ckpt_dir / "pmrnet_v74_15ep.pth"),
+        ("pmrnet_v75_15ep", "pmrnet_v75", ckpt_dir / "pmrnet_v75_15ep.pth"),
         ("esdnet_base_15ep", "esdnet", ckpt_dir / "esdnet_base_15ep.pth"),
         ("pmrnet_v61_15ep", "pmrnet_v61", ckpt_dir / "pmrnet_v61_15ep.pth"),
         ("pmrnet_v8_15ep", "pmrnet_v8", ckpt_dir / "pmrnet_v8_15ep.pth"),
         ("pmrnet_v81_15ep", "pmrnet_v81", ckpt_dir / "pmrnet_v81_15ep.pth"),
+        ("pmrnet_v82_15ep", "pmrnet_v82", ckpt_dir / "pmrnet_v82_15ep.pth"),
     ]
     results = {}
     for label, arch, p in candidates:
