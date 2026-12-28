@@ -96,45 +96,62 @@ Built on ECCV 2022 **ESDNet (`5.93M`)** inside `pmr_net/model.py` and shipped in
 - **`ID-PMRNet v4` (Illumination-Decoupled):** Slashes 18MP document local white-halo nonuniformity by **4.7×** (`+0.1240 → +0.0263`), reaches **`31.04 dB` (4K) / `36.19 dB` (1080p)** Clean-ID fidelity, and preserves full Milky Way starfields and snow-scene exposure without tile seams.
 
 ### B. Next-Gen Efficient Pure-Spatial 5-Level Backbone (`PMRNet-v7.1` → **`PMRNet-v7.5`**, `pmr_net/model_v7.py`)
-Pure-spatial engineering track (zero DCT/frequency ops) designed to surpass 2025 #1 SOTA **MZNet-M (`12.61M / 0.735T`, `9.27 GB` 4K VRAM, non-ONNX `cumsum` TLC)** across **all 3 public benchmarks (`9/9` metrics)** at less than half the VRAM:
-- **Bidirectional Optimal-Order `FactorizedFFSC`:** Projects *before* upsampling (`small → big`) and downsamples *before* projecting (`big → small`), mathematically identical to MZNet's dense 480-ch `FFSC` while cutting **4K Peak VRAM by `-56.9%` (`9.27 GB → 4.00 GB`)** and saving `-0.053T` MACs for free.
+Pure-spatial engineering track (zero DCT/frequency ops) designed as a drop-in, ONNX-native replacement for 2025 SOTA **MZNet-M (`12.61M / 0.735T`, `9.26 GB` steady 4K VRAM, non-ONNX `cumsum` TLC)** at less than half the VRAM:
+- **Bidirectional Optimal-Order `FactorizedFFSC`:** Projects *before* upsampling (`small → big`) and downsamples *before* projecting (`big → small`), mathematically identical to MZNet's dense 480-ch `FFSC` while cutting **steady 4K allocated VRAM by `-56.8%` (`9.26 GB → 4.00 GB`; reserved `11.59–11.74 GB → 4.90–5.28 GB`)** verified identically under both `cudnn.benchmark=True` and `False`.
 - **Zero-Hole Solid-2D `AAMSDABv5` + Full `23×23` `H/32`:** Replaces MZNet's sparse `d=9` comb filters with fixed 4-ch cross-chromatic `3×3`, hole-free `7×7` isotropic (`5×5 + d=3`), and sequential solid-2D large kernels (`id + 1×K + K×1 + K×K`), paired with **`AFG-Head`** (`0.001M` params) to block 1-px LCD grid leakage.
-- **ONNX-Native Differentiable TLC (`PMRNet-v7.5`, `12.41M / 0.721T / 4.00 GB`):** Replaces both MZNet's non-ONNX `cumsum` TLC and `v7.4`'s scale-drifting global `SCA` with `0.5×` smooth-envelope `_FastLocalSCA (H/2, H/4)` + bounded `_HybridSpatialSCA (H/8..H/32)` — jumping **`+0.509 dB`** over `v7.4` to **`22.017 dB` UHDM 4K / `19.290 dB` FHDMi / `20.999 dB` LCDMoiré (`9/9` sweep vs. `MZNet-M`!)** in **`24.28 MB`** native DirectML FP16 ONNX (26 ops, 0 `Tanh/Erf/CumSum`).
+- **ONNX-Native Differentiable TLC (`PMRNet-v7.5`, `12.41M / 0.721T` full-op MACs / `4.00 GB` steady VRAM):** Replaces both MZNet's non-ONNX `cumsum` TLC and `v7.4`'s global `SCA` with `0.5×` smooth-envelope `_FastLocalSCA (H/2, H/4)` + bounded `_HybridSpatialSCA (H/8..H/32)` — achieving **#1 15-ep Full-500 / Unseen-450 UHDM PSNR (`21.341 / 21.268 dB`)**, **`p < 10⁻⁶⁴` SSIM & `p < 10⁻¹¹` LPIPS wins**, and **`+0.279 dB` / `+0.783 dB` statistically significant zero-shot wins** on official FHDMi-2019 & LCDMoiré-100 in **`24.28 MB`** native DirectML FP16 ONNX (26 ops, 0 `Tanh/Erf/CumSum`).
 
 ### C. Physics-Driven Spectral-Spatial Flagship (`PMRNet-v8.0` → **`PMRNet-v8.1` & `PMRNet-v8.2`**, `pmr_net/model_v8.py`)
-Original physics-driven spectral-spatial framework breaking the Standardized 15-Epoch Gate with a **hexagonal all-metric & all-hardware sweep over `MZNet-M` (`12.16M / 0.694T / 695 ms / 4.00 GB VRAM`, faster, lighter, `-56.9%` VRAM, native DirectML FP16 ONNX!)**:
-1. **Macro `COLA-LSAN v3` (`PMRNet-v8.2`):** Exact analytical 50%-overlapping Hann-windowed `8×8` 2D-DCT (`stride=4`, `sin² + cos² ≡ 1`, bit-exact reconstruction error `1.43×10⁻⁶`, pure `Conv2d`/`ConvTranspose2d` ONNX FP16 native) focused strictly on macro moiré scales `H/8, H/16, H/32` (`64–256 px` windows) with 2D Spectral Prominence `P(u,v) = ReLU(log(1+F²) - Avg3×3_nbr)`, hard-wired Zero-DC Protection (`M_AC[0,0] = 0`), narrowband notch init (`bias = -2.0`), and gently scaled `chroma_mix (0.1×)` — restoring full `H/16` 6×6 depth while **cutting 4K latency `-100 ms` (`795 → 695 ms`)** and curing `v8.1`'s warm skin cast on 18MP DSLR portraits.
-2. **Adaptive Frequency-Gated Output Head (`AFG-Head`):** `out = x_lp + g_hf(f) · (x - x_lp) + Δ`, where `x_lp` is an analytical `Binomial 3×3` Nyquist-zero low-pass skip (`H(π) = 0`) and `g_hf ∈ (0, 1)` is learned end-to-end without supervision — shutting off 1-px LCD grid leakage (`g_hf → 0`) while passing crisp clean edges (`Clean-ID +2.22 dB → 24.11 dB`).
-3. **Hierarchical Scale-Invariant Context (`FastLocalWindowSCA` + `HybridLocalGlobalSCAv2`):** Strictly local fixed-radius windows at `H/2..H/4` paired with `0.5×` smooth-envelope bounded local-global residual modulation at `H/8..H/32` — hitting **`22.068 dB` UHDM 4K** (`v8.1: 22.081 dB`), **all-time #1 `19.322 dB` zero-shot FHDMi**, and **`20.823 dB` zero-shot LCDMoiré** (pure-local `v8.0`: **`22.093 dB`, `+1.912 dB`**).
+Original physics-driven spectral-spatial framework delivering **`-56.8%` steady 4K VRAM (`4.00 vs 9.26 GB`)**, lower full-operator MACs (`0.699–0.710T vs 0.735T / 0.808T`), native DirectML FP16 ONNX, and statistically overwhelming perceptual & cross-dataset generalization:
+1. **Macro `COLA-LSAN` (`v8.1` on `H/4..H/32`, `v8.2` focused on `H/8..H/32`):** Exact analytical 50%-overlapping Hann-windowed `8×8` 2D-DCT (`stride=4`, `sin² + cos² ≡ 1`, reconstruction error `1.43×10⁻⁶`, pure `Conv2d`/`ConvTranspose2d` ONNX FP16 native) with 2D Spectral Prominence `P(u,v) = ReLU(log(1+F²) - Avg3×3_nbr)` and hard-wired Zero-DC Protection (`M_AC[0,0] = 0`).
+   - **`PMRNet-v8.1` (`11.33M / 0.710T / 4.00 GB`)** achieves **#1 15-ep UHDM Full-500 & Unseen-450 SSIM (`0.7666 / 0.7661`, `416W/34L`, `p=1.6e-64`) and LPIPS (`0.2772 / 0.2760`, `322W/128L`, `p=6.3e-25`)**.
+   - **`PMRNet-v8.2` (`12.16M / 0.699T / 703.5 ms` median / `4.00 GB`)** ties `MZNet-M (TLC=Off 706.7 ms)` and beats official `MZNet-M (TLC=On 768.1 ms)` by `-8.4%`, cures `v8.1`'s warm skin cast on 18MP DSLR portraits, and dominates **official 2,019-image zero-shot FHDMi (`20.459 dB`, `+0.415 dB`, 95% CI `[+0.360, +0.472]`, `p=9.8e-57`, `1306W/713L`)**.
+2. **Adaptive Frequency-Gated Output Head (`AFG-Head`):** `out = x_lp + g_hf(f) · (x - x_lp) + Δ` (`Binomial 3×3` Nyquist-zero low-pass skip `H(π) = 0`) eliminates 1-px LCD grid leakage without supervision (`SSIM +0.012–0.017`, `p < 10⁻⁵²` across 450 unseen 4K images).
+3. **Hierarchical Scale-Invariant Context (`FastLocalWindowSCA` + `HybridLocalGlobalSCAv2`):** Strictly local fixed-radius windows at `H/2..H/4` paired with `0.5×` smooth-envelope bounded local-global residual modulation at `H/8..H/32`.
 
 ---
 
-## 3. Benchmarks, 15-Epoch Gate Leaderboard & Deployment
+## 3. Benchmarks, Paper-Grade Audit & Deployment
 
-### Standardized 15-Epoch Architecture Gate (12 Models × 3 Public Benchmarks, Seed=2026)
+### A. Rigorous Paper-Grade Unified Audit (Pure IEEE `fp32` · Official Centered Pad · 20-Iter Median HW)
 
-Every architecture below is trained from scratch on **UHDM 4K only** under the **exact same 15-epoch gate protocol** (`33,750 steps`, `BS=2`, `768×768` official UHDM no-rot90/no-flip, official `1.0*(L1 + VGG224_relu3_3)` 3-scale loss, `Adam 4e-4 → 1e-5 Cosine, betas=(0.9, 0.9), wd=0, warmup=300, clip=5.0, EMA=0.998`), then evaluated in-domain on **UHDM 4K Val50** AND **zero-shot** on **FHDMi 1080p (200 pairs)** and **LCDMoiré AIM19 (100 pairs)**:
+Every model below is evaluated in a **single unified GPU session** (`TF32=False`, `autocast=False`, exact ECCV 2022 centered mean padding `_pad_official`, `FlopCounterMode` full-operator MACs, 20-iteration median latency & pre-/post-warmup VRAM under identical `cudnn.benchmark` flags). UHDM-500 is split cleanly into **`Val50` (screening slice)** and **`Unseen-450` (strictly held-out, never tuned on)**, alongside **official FHDMi-2019 Test (`2,019` zero-shot pairs)** and **official LCDMoiré-100 Validation (`100` zero-shot pairs)** with 10,000-resample Paired Bootstrap 95% CIs vs. the strongest 15-ep `MZNet-M` anchor:
 
-| Model | Params (M) | 4K MACs (T) | 4K `fp32` ms / VRAM | ONNX FP16 | **UHDM Val50 PSNR / SSIM / LPIPS** | **Zero-Shot FHDMi PSNR / SSIM ↑** | **Zero-Shot LCDMoiré PSNR / SSIM ↑** | `ui@18MP` Macro 12–100px ↓ | `game@18MP` Macro 12–100px ↓ |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **`PMRNet-v8.1 (SpecNotch v2 AFG)`** | **11.33** | 0.697 | 795 ms / **4.00 GB** | **22.39 MB** (30 ops) | **`22.081 dB`** / `0.7712` / `0.2868` | `19.073` / `0.7193` | `20.734` / `0.8580` | `0.599` | — |
-| **`PMRNet-v8.2 (SpecNotch v3 Macro-COLA)`** | 12.16 | **0.694** | **695 ms** / **4.00 GB** | **23.97 MB** (30 ops) | **`22.068 dB`** / `0.7654` / `0.2963` | **`19.322 (+0.33!)`** / `0.7242` | `20.823` / `0.8534` | `0.490` | **`0.480`** |
-| **`PMRNet-v7.5 (Pure-Spatial Diff-TLC)`** | 12.41 | 0.721 | 755 ms / **4.00 GB** | **24.28 MB** (26 ops) | **`22.017 dB`** / `0.7676` / `0.2932` | `19.290` / `0.7255` | `20.999` / `0.8528` | `0.524` | `0.529` |
-| **MZNet-M (Official, 2025 Anchor)** | 12.61 | 0.735 | 704 ms / 9.27 GB | Unsupported (`cumsum`/LN) | `21.936 dB` / `0.7501` / `0.2986` | `18.988` / `0.7179` | `20.181` / `0.8051` | **`0.361`** | `0.604` |
-| **PMRNet-v7.1 (Pure Local)** | 16.03 | 0.862 | 602 ms / 4.66 GB | 31.12 MB (24 ops) | `21.727 dB` / `0.7497` / `0.2871` | `19.006` / `0.7183` | `20.895` / `0.8149` | — | — |
-| **PMRNet-v7.3 (Solid-2D Full-SCA)** | 12.40 | 0.704 | 678 ms / 4.63 GB | 24.10 MB (21 ops) | `21.723 dB` / `0.7501` / `0.3075` | `18.669` / `0.7172` | `19.732` / `0.8114` | — | — |
-| **PMRNet-v7.2 (Hexagon Strip)** | 12.24 | 0.696 | 601 ms / 4.76 GB | 23.80 MB (24 ops) | `21.679 dB` / `0.7526` / `0.2868` | `18.797` / `0.7184` | `20.968` / `0.8293` | — | — |
-| **PMRNet-v7 (Global Gates)** | 18.16 | 0.869 | 624 ms / 4.68 GB | 35.23 MB (28 ops) | `21.657 dB` / `0.7494` / `0.3167` | — | — | — | — |
-| **PMRNet-v7.4 (Solid-2D Full23 AFG)** | 12.41 | 0.704 | 697 ms / 4.50 GB | 24.13 MB (24 ops) | `21.508 dB` / `0.7641` / `0.2874` | `18.681` / `0.7222` | `20.532` / `0.8457` | `0.477` | — |
-| **PMRNet-v8.0 (Pure-Local COLA)** | 11.52 | 0.728 | 708 ms / 9.97 GB | 22.80 MB (31 ops) | `21.149 dB` / `0.7624` / `0.3134` | `19.309` / `0.7215` | **`22.093 (+1.91!)`** / `0.8678` | — | — |
-| **PMRNet-v6.1 (Direct)** | 9.53 | 1.297 | 611 ms / 10.41 GB | 18.30 MB (Native FP16) | `21.005 dB` / **`0.7829`** / **`0.2806`** | `18.546` / **`0.7319`** | `19.983` / **`0.8891`** | — | — |
-| **ESDNet-Base (ECCV 22)** | 5.93 | 2.221 | **426 ms** / 13.80 GB | 11.40 MB (Native FP16) | `20.599 dB` / `0.7785` / `0.2900` | `18.480` / `0.7282` | `19.785` / `0.8880` | — | — |
+| Model (All 15ep, Seed=2026) | Params / Full MACs | 4K `fp32` Med. ms (`bench=T/F`) | 4K VRAM Steady (Res.) | **UHDM Full-500 PSNR / SSIM / LPIPS** | **UHDM Unseen-450 PSNR / SSIM / LPIPS** | **Official FHDMi-2019 (Zero-Shot, `N=2019`)** | **Official LCDMoiré-100 (Zero-Shot, `N=100`)** | Clean-ID-50 `fp32` |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **`PMRNet-v7.5`** *(Pure-Spatial)* | `12.41M` / `0.721T` | `718.0` / `725.0 ms` | **`4.00 GB`** (`4.90–5.28G`) | **`21.341`** / `0.7656`\* / `0.2823`\* | **`21.268`** / `0.7653`\* / `0.2810`\* | `20.323`\* / `0.7493`\* / `0.2964` | **`20.961`**\* / `0.8535`\* / `0.2435`\* | `23.97 dB` |
+| **`PMRNet-v8.1`** *(COLA H/4..32)* | **`11.33M`** / `0.710T` | `737.5` / `741.6 ms` | **`4.00 GB`** (`5.21–5.72G`) | `21.322` / **`0.7666`**\* / **`0.2772`**\* | `21.244` / **`0.7661`**\* / **`0.2760`**\* | `20.316`\* / `0.7470`\* / `0.2935`\* | `20.721`\* / **`0.8585`**\* / **`0.2337`**\* | `24.02 dB` |
+| **`PMRNet-v8.2`** *(Macro-COLA)* | `12.16M` / **`0.699T`** | **`703.5`** / `718.2 ms` | **`4.00 GB`** (`5.47G`) | `21.290` / `0.7624`\* / `0.2864` | `21.200` / `0.7620`\* / `0.2852` | **`20.459`**\* / **`0.7502`**\* / **`0.2876`**\* | `20.757`\* / `0.8546`\* / `0.2492`\* | `23.96 dB` |
+| `MZNet-M` *(TLC=Off, Strongest UHDM)* | `12.61M` / `0.735T` | `706.7` / **`705.6 ms`** | `9.26 GB` (`11.59–11.74G`) | `21.297` / `0.7497` / `0.2880` | `21.211` / `0.7496` / `0.2869` | `20.017` / `0.7404` / `0.2967` | `20.178` / `0.8063` / `0.2830` | **`24.60 dB`** |
+| `MZNet-M` *(TLC=On, Official Local)* | `12.61M` / `0.808T` | `768.1` / `760.1 ms` | `9.26 GB` (`11.71G`) | `21.232` / `0.7490` / `0.2882` | `21.162` / `0.7489` / `0.2872` | `20.044` / `0.7398` / `0.2968` | `20.178` / `0.8063` / `0.2830` | `24.13 dB` |
+| *Reference: `PMRNet-v8.2 (Ep 30)`†* | `12.16M` / `0.699T` | `703.5` / `718.2 ms` | `4.00 GB` (`5.47G`) | `21.482` / `0.7724` / `0.2714` | `21.412` / `0.7719` / `0.2705` | `20.423` / `0.7573` / `0.2816` | `20.294` / `0.8451` / `0.2647` | **`25.05 dB`** |
 
-> **Four Empirically Proven Scientific Findings:**
-> 1. **Top-3 Dual-Track Sweep (`PMRNet-v8.1`, `PMRNet-v8.2`, & `PMRNet-v7.5` ALL Beat `MZNet-M` `9/9` Across All 3 Datasets):** All three architectures break the 15-epoch gate with fewer parameters, lower 4K MACs, **`4.00 GB` peak 4K VRAM (`-56.9%` vs. `9.27 GB`)**, and native DirectML FP16 ONNX — with **`PMRNet-v8.2`** achieving a complete **hexagonal sweep** including faster 4K latency (`695 ms < 704 ms`), **#1 all-time zero-shot FHDMi (`19.322 dB`)**, neutral 18MP skin fidelity, and lowest `game_02_02` macro wave (`0.480`).
-> 2. **ONNX-Native Differentiable TLC Proof (`v7.4` → `v7.5`):** Keeping `v7.4`'s exact pure-spatial backbone (`12.41M`, zero DCT) and replacing only global `SCA` with `0.5×` `_FastLocalSCA (H/2..H/4)` + `_HybridSpatialSCA (H/8..H/32)` lifts UHDM 4K by **`+0.509 dB` (`21.508 → 22.017 dB`, `0440 +6.20 dB → 25.78 dB`)**, FHDMi **`+0.609 dB` (`19.290 dB`)**, and LCDMoiré **`+0.467 dB` (`20.999 dB`)** — proving our pure-spatial Paper 1 backbone breaks the gate independently!
-> 3. **Macro `COLA-LSAN v3` + `H/16` Depth (`v8.1` → `v8.2`):** Removing `H/4`'s `32 px` Zero-DC blind spot and reinvesting into `H/16` 6×6 depth + `H/8` hybrid WB anchor cuts 4K latency by `-100 ms` (`795 → 695 ms`), lowers 4K MACs (`0.697 → 0.694 T`), cuts `ui_02_02` `12–100 px` crisscross moiré by `-18%` (`0.599 → 0.490`), eliminates `game_02_02` warm skin shift, and lifts FHDMi (`+0.249 dB → 19.322 dB` #1) & LCDMoiré (`+0.089 dB → 20.823 dB`).
-> 4. **Nyquist Residual-Skip Leakage Law & `AFG-Head`:** Raw `x + Δ` skips leak the 1-px LCD subpixel grid (`MZNet-M 0080 SSIM = 0.744`), whereas our unsupervised `AFG-Head` spontaneously closes `g_hf → 0` on moiré backgrounds (`0080 SSIM = 0.857–0.862`) while preserving clean-image fidelity (`Clean-ID = 24.11 dB`).
+*\* = 10,000-resample Paired Bootstrap 95% CI strictly beats the strongest 15-ep `MZNet-M` anchor (`TLC=Off` on UHDM/LCDMoiré; `TLC=On` on FHDMi). †`PMRNet-v8.2 (Ep 30)` is a 30-epoch long-run checkpoint (2× budget, NOT equal-epoch to 15-ep baselines), shown for progression reference.*
+
+> **Verified Scientific Takeaways & Honest Limitations (Full-500 / Official FHDMi-2019 Audit):**
+> 1. **Hardware `-56.8%` VRAM & Lower Full-Op MACs Confirmed; Latency Tied with `TLC=Off`:** In unified 20-iter profiling, `MZNet-M` genuinely requires `9.26 GB` steady (`11.59–11.74 GB` reserved) in both `cudnn.benchmark=True/False`, whereas `v7.5 / v8.1 / v8.2` hold **`4.00 GB` steady (`4.90–5.72 GB` reserved)** with lower `FlopCounterMode` MACs (`0.699–0.721T` vs `0.735T / 0.808T`). `v8.2` (`703.5 ms`) is statistically tied with `MZNet-M (TLC=Off 706.7 ms)` and `-8.4%` faster than official `MZNet-M (TLC=On 768.1 ms)`.
+> 2. **Unseen-450 UHDM Structural/Perceptual Sweep vs. Single-Seed PSNR Noise:** On 450 never-seen 4K images, `v7.5` (`418W/32L` SSIM, `p=1.1e-65`; `304W/145L` LPIPS, `p=1.4e-11`) and `v8.1` (`416W/34L` SSIM, `p=1.6e-64`; `322W/128L` LPIPS, `p=6.3e-25`) decisively beat `MZNet-M`, while single-seed PSNR margins (`+0.057 dB` for `v7.5`, `+0.033 dB` for `v8.1`) still have 95% CIs crossing 0 (multi-seed validation planned). `v8.2 (15ep)` tied `MZNet-M` on Unseen-450 PSNR (`21.200 vs 21.211`), confirming `Val50` screening over-indexed on 2 outliers (`0440/0260`).
+> 3. **Overwhelming Official Cross-Dataset Generalization (`N=2,019` FHDMi + `N=100` LCDMoiré):** On the full **2,019 official FHDMi test images**, `PMRNet-v8.2` beats `MZNet-M (TLC=On)` by **`+0.415 dB` (`95% CI [+0.360, +0.472]`, `p=9.8e-57`, `1306W/713L`)**, **`+0.0105` SSIM (`1656W/363L`, `p=2.4e-171`)**, and **`-0.0092` LPIPS (`p=9.0e-64`)**; `v7.5` (`+0.279 dB`, `p=1.6e-27`) and `v8.1` (`+0.271 dB`, `p=2.1e-22`) also win decisively. On **LCDMoiré-100**, all three beat `MZNet-M` by `+0.54–0.78 dB` (`95% CI` strictly positive; `v8.2` wins SSIM `100/100`).
+> 4. **Honest Trade-offs & Open Engineering Items:** At 15 epochs, `MZNet-M (TLC=Off)` retains higher `Clean-ID-50` (`24.60` vs `23.96–24.02 dB`, though `v8.2 Ep30` surpasses it at `25.05 dB`) and slightly smaller `|dx(Pred) - dx(GT)|` (`0.0085` vs `0.0086–0.0089`). Additionally, `v8.2 (Ep 30)` at high LR (`3.19e-4`) exhibited a localized OOD ringing artifact on extreme synthetic `LCDMoiré 000023` (`8.72 dB`), motivating spectral-gain bounding / regularization before full 100-epoch training.
+
+### B. 15-Epoch Fast Screening Gate Archive (12 Architectures, `Val50-4K` `bf16` Screening Slice)
+
+*Note: Table B records rapid `Val50-4K` (`bf16` reflect-pad) architecture exploration across all 12 iterations; `FHDMi-200` below is a 200-image zero-shot slice from FHDMi-train (NOT official FHDMi-2019 — see Table A above for official paper-grade numbers).*
+
+| Model | Params (M) | Conv+COLA MACs (T) | ONNX FP16 | `Val50-4K` (`bf16`) PSNR / SSIM / LPIPS | `FHDMi-train-200` (Internal Slice) | `LCDMoiré-100` (`bf16`) |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| **`PMRNet-v8.1 (SpecNotch v2 AFG)`** | **11.33** | 0.697 | **22.39 MB** (30 ops) | **`22.081 dB`** / `0.7712` / `0.2868` | `19.073` / `0.7193` | `20.734` / `0.8580` |
+| **`PMRNet-v8.2 (SpecNotch v3 Macro-COLA)`** | 12.16 | **0.694** | **23.97 MB** (30 ops) | `22.068 dB` / `0.7654` / `0.2963` | **`19.322`** / `0.7242` | `20.823` / `0.8534` |
+| **`PMRNet-v7.5 (Pure-Spatial Diff-TLC)`** | 12.41 | 0.721 | **24.28 MB** (26 ops) | `22.017 dB` / `0.7676` / `0.2932` | `19.290` / `0.7255` | `20.999` / `0.8528` |
+| **MZNet-M (Official, 2025 Anchor)** | 12.61 | 0.735 | Unsupported (`cumsum`/LN) | `21.936 dB` / `0.7501` / `0.2986` | `18.988` / `0.7179` | `20.181` / `0.8051` |
+| **PMRNet-v7.1 (Pure Local)** | 16.03 | 0.862 | 31.12 MB (24 ops) | `21.727 dB` / `0.7497` / `0.2871` | `19.006` / `0.7183` | `20.895` / `0.8149` |
+| **PMRNet-v7.3 (Solid-2D Full-SCA)** | 12.40 | 0.704 | 24.10 MB (21 ops) | `21.723 dB` / `0.7501` / `0.3075` | `18.669` / `0.7172` | `19.732` / `0.8114` |
+| **PMRNet-v7.2 (Hexagon Strip)** | 12.24 | 0.696 | 23.80 MB (24 ops) | `21.679 dB` / `0.7526` / `0.2868` | `18.797` / `0.7184` | `20.968` / `0.8293` |
+| **PMRNet-v7 (Global Gates)** | 18.16 | 0.869 | 35.23 MB (28 ops) | `21.657 dB` / `0.7494` / `0.3167` | — | — |
+| **PMRNet-v7.4 (Solid-2D Full23 AFG)** | 12.41 | 0.704 | 24.13 MB (24 ops) | `21.508 dB` / `0.7641` / `0.2874` | `18.681` / `0.7222` | `20.532` / `0.8457` |
+| **PMRNet-v8.0 (Pure-Local COLA)** | 11.52 | 0.728 | 22.80 MB (31 ops) | `21.149 dB` / `0.7624` / `0.3134` | `19.309` / `0.7215` | **`22.093`** / `0.8678` |
+| **PMRNet-v6.1 (Direct)** | 9.53 | 1.297 | 18.30 MB (Native FP16) | `21.005 dB` / **`0.7829`** / **`0.2806`** | `18.546` / **`0.7319`** | `19.983` / **`0.8891`** |
+| **ESDNet-Base (ECCV 22)** | 5.93 | 2.221 | 11.40 MB (Native FP16) | `20.599 dB` / `0.7785` / `0.2900` | `18.480` / `0.7282` | `19.785` / `0.8880` |
 
 ### Production Dual-Engine Quality (`PMRNet v3` & `ID-PMRNet v4` vs. Baseline ESDNet)
 
@@ -203,10 +220,16 @@ python -m pmr_net.eval_official_uhdm \
 python pmr_net/verify_v73_v81.py --arch v75_v82
 
 # Standardized 15-Epoch Gate benchmarks (UHDM 4K, Seed=2026; supports lossless --resume & --max-hours!)
-python pmr_net/shootout_gate15_v2.py --arch v82 --resume   # PMRNet-v8.2 (12.16M / 0.694T / 695ms / 4.00GB — Paper 2 Flagship!)
-python pmr_net/shootout_gate15_v2.py --arch v75 --resume   # PMRNet-v7.5 (12.41M / 0.721T / 4.00GB — Paper 1 Pure-Spatial Gate-Breaker!)
-python pmr_net/shootout_v81_15ep.py                        # PMRNet-v8.1 (11.33M / 0.697T / 4.00GB — #1 Val50 22.081 dB)
+python pmr_net/shootout_gate15_v2.py --arch v82 --resume   # PMRNet-v8.2 (12.16M / 0.699T / 4.00GB steady)
+python pmr_net/shootout_gate15_v2.py --arch v75 --resume   # PMRNet-v7.5 (12.41M / 0.721T / 4.00GB steady)
+python pmr_net/shootout_v81_15ep.py                        # PMRNet-v8.1 (11.33M / 0.710T / 4.00GB steady)
 python pmr_net/gate15_backfill.py                          # ESDNet-Base & PMRNet-v6.1 backfill
+
+# Paper-grade unified audit (pure IEEE fp32, official pad, Unseen-450, official FHDMi-2019, LCDMoire-100, 20-iter HW)
+python pmr_net/audit_rigorous_paper.py --hw-runs 20 --datasets uhdm,fhdmi,lcdmoire
+
+# Lossless resumable long-run milestones (Ep 30 / 60 / 100)
+python pmr_net/train_long_milestones.py --arch v82 --epochs 100 --milestones 30,60,100 --resume
 
 # Cross-dataset FHDMi / LCDMoiré (AIM19) evaluation
 python pmr_net/eval_lcdmoire.py --dataset fhdmi
