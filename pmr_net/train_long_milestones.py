@@ -52,8 +52,8 @@ sys.path.insert(0, str(REPO_ROOT / "baselines" / "UHDM"))
 
 from pmr_net.bench_mznet import load_mznet_model  # noqa: E402
 from pmr_net.data import discover_uhdm_pairs  # noqa: E402
-from pmr_net.eval_lcdmoire import discover_fhdmi_val, discover_lcdmoire_pairs, evaluate_pairs  # noqa: E402
-from pmr_net.eval_official_uhdm import OfficialUHDMSSIM, _official_psnr  # noqa: E402
+from pmr_net.eval_lcdmoire import discover_lcdmoire_pairs  # noqa: E402
+from pmr_net.eval_official_uhdm import OfficialUHDMSSIM, _official_psnr, _pad_official, _unpad_official  # noqa: E402
 from pmr_net.find_and_bench_spiral_moire import _rainbow_residual_rms  # noqa: E402
 from pmr_net.make_10img_4way_audit import _render_panel_with_inset, _save_4way_grid, _to_u8  # noqa: E402
 from pmr_net.model_v7 import build_pmrnet_v75  # noqa: E402
@@ -111,13 +111,20 @@ ARCH_SPECS = {
 
 @torch.inference_mode()
 def run_pad32_fp32(model: nn.Module, x: torch.Tensor) -> torch.Tensor:
-    """Exact official paper-grade fp32 reflect-pad/32 inference."""
-    _, _, h, w = x.shape
-    h32 = int(32 * math.ceil(h / 32.0))
-    w32 = int(32 * math.ceil(w / 32.0))
-    xp = F.pad(x, (0, w32 - w, 0, h32 - h), mode="reflect")
-    out = model(xp)[0]
-    return out[:, :, :h, :w].float().clamp(0.0, 1.0)
+    """Bit-exact official paper-grade IEEE fp32 centered-mean-pad/32 inference (matches audit_rigorous_paper.py)."""
+    xp, pad = _pad_official(x, mult=32)
+    with torch.amp.autocast("cuda", enabled=False):
+        out = model(xp)[0]
+    return _unpad_official(out.float(), pad).clamp(0.0, 1.0)
+
+
+def _discover_fhdmi_official_test(root: Path) -> list[tuple[Path, Path]]:
+    src_dir, tar_dir = root / "source", root / "target"
+    return [
+        (sp, tar_dir / sp.name.replace("src_", "tar_", 1))
+        for sp in sorted(src_dir.glob("src_*.png"))
+        if (tar_dir / sp.name.replace("src_", "tar_", 1)).is_file()
+    ]
 
 
 @torch.inference_mode()
@@ -127,33 +134,59 @@ def eval_uhdm_full_fp32(
     device: torch.device,
     ssim_fn: OfficialUHDMSSIM,
     lpips_fn,
+    val50_names: set[str] | None = None,
+    tag: str = "Full-UHDM fp32",
 ) -> dict:
     model.eval()
+    prev_mm, prev_cu = torch.backends.cuda.matmul.allow_tf32, torch.backends.cudnn.allow_tf32
+    torch.backends.cuda.matmul.allow_tf32 = False
+    torch.backends.cudnn.allow_tf32 = False
     psnrs, ssims, lpipss = [], [], []
+    u_psnrs, u_ssims, u_lpipss = [], [], []
     t0 = time.perf_counter()
-    for i, (mp, gp) in enumerate(pairs, 1):
-        with Image.open(mp) as im:
-            x = torch.from_numpy(np.asarray(im.convert("RGB"), dtype=np.float32) / 255.0).permute(2, 0, 1).unsqueeze(0).to(device)
-        with Image.open(gp) as im:
-            g = torch.from_numpy(np.asarray(im.convert("RGB"), dtype=np.float32) / 255.0).permute(2, 0, 1).unsqueeze(0).to(device)
-        y = run_pad32_fp32(model, x)
-        psnrs.append(_official_psnr(y, g))
-        ssims.append(float(ssim_fn(y, g).item()))
-        lpipss.append(float(lpips_fn.forward(y, g, normalize=True).item()))
-        if i % 100 == 0 or i == len(pairs):
-            print(
-                f"    [Full-UHDM fp32] {i}/{len(pairs)} | running PSNR={np.mean(psnrs):.3f} dB "
-                f"SSIM={np.mean(ssims):.4f} LPIPS={np.mean(lpipss):.4f} ({time.perf_counter() - t0:.0f}s)",
-                flush=True,
-            )
-    return {
+    try:
+        for i, (mp, gp) in enumerate(pairs, 1):
+            with Image.open(mp) as im:
+                x = torch.from_numpy(np.asarray(im.convert("RGB"), dtype=np.float32) / 255.0).permute(2, 0, 1).unsqueeze(0).to(device)
+            with Image.open(gp) as im:
+                g = torch.from_numpy(np.asarray(im.convert("RGB"), dtype=np.float32) / 255.0).permute(2, 0, 1).unsqueeze(0).to(device)
+            y = run_pad32_fp32(model, x)
+            p_v = _official_psnr(y, g)
+            s_v = float(ssim_fn(y, g).item())
+            l_v = float(lpips_fn.forward(y, g, normalize=True).item())
+            psnrs.append(p_v)
+            ssims.append(s_v)
+            lpipss.append(l_v)
+            if val50_names is not None and mp.name not in val50_names:
+                u_psnrs.append(p_v)
+                u_ssims.append(s_v)
+                u_lpipss.append(l_v)
+            step_log = 400 if len(pairs) > 500 else 100
+            if i % step_log == 0 or i == len(pairs):
+                print(
+                    f"    [{tag}] {i}/{len(pairs)} | running PSNR={np.mean(psnrs):.3f} dB "
+                    f"SSIM={np.mean(ssims):.4f} LPIPS={np.mean(lpipss):.4f} ({time.perf_counter() - t0:.0f}s)",
+                    flush=True,
+                )
+    finally:
+        torch.backends.cuda.matmul.allow_tf32 = prev_mm
+        torch.backends.cudnn.allow_tf32 = prev_cu
+    out = {
         "n": len(pairs),
-        "precision": "fp32",
+        "precision": "ieee_fp32_official_pad",
         "psnr": round(float(np.mean(psnrs)), 4),
         "ssim": round(float(np.mean(ssims)), 4),
         "lpips": round(float(np.mean(lpipss)), 4),
         "wall_s": round(time.perf_counter() - t0, 1),
     }
+    if u_psnrs:
+        out["unseen450"] = {
+            "n": len(u_psnrs),
+            "psnr": round(float(np.mean(u_psnrs)), 4),
+            "ssim": round(float(np.mean(u_ssims)), 4),
+            "lpips": round(float(np.mean(u_lpipss)), 4),
+        }
+    return out
 
 
 def export_single_fp16_onnx(model_cpu: nn.Module, out_path: Path) -> dict:
@@ -225,20 +258,21 @@ def run_milestone_audit(
     ssim_fn = OfficialUHDMSSIM().to(device)
     lpips_fn = lpips.LPIPS(net="alex").to(device).eval()
 
-    # 1. Official Full-500 UHDM 4K fp32
-    full500 = eval_uhdm_full_fp32(eval_m, all_val, device, ssim_fn, lpips_fn)
+    # 1. Official Full-500 (+ Unseen-450) UHDM 4K pure IEEE fp32
+    val50_names = {mp.name for mp, _ in val50_pairs}
+    full500 = eval_uhdm_full_fp32(eval_m, all_val, device, ssim_fn, lpips_fn, val50_names=val50_names, tag="Full-UHDM fp32")
     print(
-        f"  [{label} Ep{epoch:03d}] FULL-500 UHDM fp32: PSNR={full500['psnr']:.3f} dB | "
-        f"SSIM={full500['ssim']:.4f} | LPIPS={full500['lpips']:.4f}",
+        f"  [{label} Ep{epoch:03d}] FULL-500 UHDM IEEE-fp32: PSNR={full500['psnr']:.3f} dB "
+        f"(Unseen450={full500['unseen450']['psnr']:.3f}) | SSIM={full500['ssim']:.4f} | LPIPS={full500['lpips']:.4f}",
         flush=True,
     )
 
-    # 2. Zero-Shot FHDMi (200) & LCDMoiré (100)
-    fhdmi_pairs = discover_fhdmi_val(Path("/home/abyss/datasets/fhdmi_data/extracted"), n_val=200)
+    # 2. Official Zero-Shot FHDMi-2019 & LCDMoiré-100 (pure IEEE fp32, identical to audit_rigorous_paper.py!)
+    fhdmi_pairs = _discover_fhdmi_official_test(Path("/home/abyss/datasets/fhdmi_data/official_test"))
     lcd_pairs = discover_lcdmoire_pairs(Path("/home/abyss/datasets/lcdmoire"))
-    zs_fhdmi = evaluate_pairs(eval_m, False, fhdmi_pairs, device, ssim_fn, lpips_fn)
-    zs_lcd = evaluate_pairs(eval_m, False, lcd_pairs, device, ssim_fn, lpips_fn)
-    print(f"  [{label} Ep{epoch:03d}] Zero-Shot FHDMi={zs_fhdmi['psnr']:.3f} dB | LCDMoire={zs_lcd['psnr']:.3f} dB", flush=True)
+    zs_fhdmi = eval_uhdm_full_fp32(eval_m, fhdmi_pairs, device, ssim_fn, lpips_fn, tag="FHDMi-2019 fp32")
+    zs_lcd = eval_uhdm_full_fp32(eval_m, lcd_pairs, device, ssim_fn, lpips_fn, tag="LCDMoire-100 fp32")
+    print(f"  [{label} Ep{epoch:03d}] Official FHDMi-2019={zs_fhdmi['psnr']:.3f} dB | LCDMoire-100={zs_lcd['psnr']:.3f} dB", flush=True)
 
     # 3. 5-grid forensic + sub20 scale consistency + Clean-ID-50
     grid_5 = {}
@@ -272,11 +306,18 @@ def run_milestone_audit(
             "drift_4k_minus_768": round(float(np.mean(fc) - np.mean(c768)), 4),
         }
 
-        clean_psnrs = []
-        for _, gp in val50_pairs:
-            g = torch.from_numpy(np.asarray(Image.open(gp).convert("RGB"), dtype=np.float32) / 255.0).permute(2, 0, 1).unsqueeze(0).to(device)
-            clean_psnrs.append(_official_psnr(run_pad32_fp32(eval_m, g), g))
-        clean_id = round(float(np.mean(clean_psnrs)), 3)
+        prev_mm, prev_cu = torch.backends.cuda.matmul.allow_tf32, torch.backends.cudnn.allow_tf32
+        torch.backends.cuda.matmul.allow_tf32 = False
+        torch.backends.cudnn.allow_tf32 = False
+        try:
+            clean_psnrs = []
+            for _, gp in val50_pairs:
+                g = torch.from_numpy(np.asarray(Image.open(gp).convert("RGB"), dtype=np.float32) / 255.0).permute(2, 0, 1).unsqueeze(0).to(device)
+                clean_psnrs.append(_official_psnr(run_pad32_fp32(eval_m, g), g))
+            clean_id = round(float(np.mean(clean_psnrs)), 3)
+        finally:
+            torch.backends.cuda.matmul.allow_tf32 = prev_mm
+            torch.backends.cudnn.allow_tf32 = prev_cu
 
     # 4. 18MP Band-split stripe_probe + 1:1 visual crops vs MZNet-M (700ep Official) & 15ep gate
     mzm700 = load_mznet_model("UHDM_m.yml", MZNET_OFFICIAL_CKPT, device, use_tlc=False)
@@ -379,6 +420,7 @@ def run_milestone_audit(
         "train_wall_s": round(wall_s, 1),
         "audit_wall_s": round(time.perf_counter() - t_audit, 1),
         "uhdm_full500_fp32": full500,
+        "zero_shot_fhdmi_official_2019": zs_fhdmi,
         "zero_shot_fhdmi_200": zs_fhdmi,
         "zero_shot_lcdmoire_100": zs_lcd,
         "clean_id_50_fp32": clean_id,
