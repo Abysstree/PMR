@@ -42,10 +42,17 @@ class _LinearLKA(nn.Module):
         self.conv0 = nn.Conv2d(dim, dim, kernel_size=5, padding=2, groups=dim, bias=True)
         self.conv_spatial = nn.Conv2d(dim, dim, kernel_size=7, padding=9, dilation=3, groups=dim, bias=True)
         self.conv1 = nn.Conv2d(dim, dim, kernel_size=1, bias=True)
+        self.sk_mul: nn.Module | None = None
+        self.sk_out: nn.Module | None = None
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         attn = self.conv1(self.conv_spatial(self.conv0(x)))
-        return x * attn
+        if self.sk_mul is not None:
+            attn = self.sk_mul(attn)
+        out = x * attn
+        if self.sk_out is not None:
+            out = self.sk_out(out)
+        return out
 
 
 class _NAFRefineBlock(nn.Module):

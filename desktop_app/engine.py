@@ -33,7 +33,7 @@ IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".tif", ".tiff"}
 @dataclass
 class ProcessConfig:
     preset: str = "screen_hd"
-    model_mode: str = "v3_vivid"      # "v3_vivid" (PMRNet-v3 crisp) | "v4_faithful" (ID-PMRNet uniform/faithful)
+    model_mode: str = "v82_softknee"  # "v82_softknee" (primary) | "v82_orig" (backup) | "v4_faithful" (illumination-faithful)
     scale: float = 1.0                # 1.0 (native, default), 0.75 (user opt-in), 0.65 (user opt-in wide moiré)
     tone_anchor: float = 0.25         # 0..1 gentle ISP low-freq tone anchor
     temporal_ema: float = 0.22        # 0..0.45 motion-gated temporal stabilization (video)
@@ -64,12 +64,12 @@ class ProcessConfig:
 PRESETS: dict[str, dict] = {
     "screen_hd": {
         "name": "录屏高清质感",
-        "subtitle": "v3 清透去纹 + 原图 1.0× + 通透锐化",
-        "model_mode": "v3_vivid",
+        "subtitle": "v8.2 防爆主力 + 原图 1.0× + 通透锐化",
+        "model_mode": "v82_softknee",
         "scale": 1.0,
-        "tone_anchor": 0.25,
+        "tone_anchor": 0.20,
         "temporal_ema": 0.22,
-        "chroma_clean": 0.35,
+        "chroma_clean": 0.25,
         "finish_enabled": True,
         "look_filter": "none",
         "exposure": 0.0,
@@ -83,11 +83,11 @@ PRESETS: dict[str, dict] = {
     "wide_moire": {
         "name": "宽纹强力清理",
         "subtitle": "降采样大感受野清理超粗像素格/彩虹纹",
-        "model_mode": "v3_vivid",
+        "model_mode": "v82_softknee",
         "scale": 0.65,
-        "tone_anchor": 0.25,
+        "tone_anchor": 0.20,
         "temporal_ema": 0.25,
-        "chroma_clean": 0.65,
+        "chroma_clean": 0.55,
         "finish_enabled": True,
         "look_filter": "none",
         "exposure": 0.0,
@@ -100,8 +100,8 @@ PRESETS: dict[str, dict] = {
     },
     "pure_research": {
         "name": "原色纯去纹",
-        "subtitle": "v4 光照解耦原图 1.0×，零白晕零调色直出",
-        "model_mode": "v4_faithful",
+        "subtitle": "v8.2 防爆原图 1.0× 零后期直出（可切原版/v4）",
+        "model_mode": "v82_softknee",
         "scale": 1.0,
         "tone_anchor": 0.0,
         "temporal_ema": 0.0,
@@ -126,7 +126,7 @@ def get_app_root() -> Path:
 
 
 def find_model_paths() -> dict[str, Path]:
-    """Discover available ONNX models mapped by engine mode (`v3_vivid`, `v4_faithful`)."""
+    """Discover available ONNX models mapped by engine mode (`v82_softknee`, `v82_orig`, `v4_faithful`)."""
     root = get_app_root()
     search_dirs = [
         root / "models",
@@ -135,8 +135,10 @@ def find_model_paths() -> dict[str, Path]:
     ]
     found: dict[str, Path] = {}
     spec = {
-        "v3_vivid": ["pmrnet_v3_fp16.onnx", "esdnet_fp16.onnx", "esdnet_base.onnx"],
+        "v82_softknee": ["pmrnet_v82_softknee_ep100_fp16.onnx"],
+        "v82_orig": ["pmrnet_v82_ep100_fp16.onnx"],
         "v4_faithful": ["id_pmrnet_fp16.onnx"],
+        "v3_vivid": ["pmrnet_v3_fp16.onnx", "esdnet_fp16.onnx", "esdnet_base.onnx"],
     }
     for mode, names in spec.items():
         for d in search_dirs:
@@ -149,14 +151,17 @@ def find_model_paths() -> dict[str, Path]:
                 break
     if not found:
         raise FileNotFoundError(
-            "未找到 ONNX 模型文件（models/pmrnet_v3_fp16.onnx 或 id_pmrnet_fp16.onnx）。请确认程序目录完整。"
+            "未找到 ONNX 模型文件（models/pmrnet_v82_softknee_ep100_fp16.onnx 或备用权重）。请确认程序目录完整。"
         )
     return found
 
 
 def find_model_path() -> Path:
     models = find_model_paths()
-    return models.get("v3_vivid") or next(iter(models.values()))
+    for pref in ("v82_softknee", "v82_orig", "v4_faithful", "v3_vivid"):
+        if pref in models:
+            return models[pref]
+    return next(iter(models.values()))
 
 
 def find_ffmpeg_exe() -> str:
@@ -437,11 +442,11 @@ def apply_screen_capture_finish(
 
 
 class PMREngine:
-    """Thread-safe wrapper around ONNX Runtime DirectML/CPU supporting dual v3/v4 models."""
+    """Thread-safe wrapper around ONNX Runtime DirectML/CPU supporting dual Ep100 v8.2 + v4 models."""
 
     def __init__(self, model_path: Optional[Path] = None):
         if model_path is not None:
-            self.model_paths = {"v3_vivid": Path(model_path)}
+            self.model_paths = {"v82_softknee": Path(model_path)}
         else:
             self.model_paths = find_model_paths()
 
@@ -449,7 +454,7 @@ class PMREngine:
         self._providers = ["DmlExecutionProvider", "CPUExecutionProvider"] if "DmlExecutionProvider" in avail else ["CPUExecutionProvider"]
         self._sessions: dict[str, tuple[ort.InferenceSession, str, str, bool]] = {}
 
-        default_mode = "v3_vivid" if "v3_vivid" in self.model_paths else next(iter(self.model_paths))
+        default_mode = self._resolve_mode("v82_softknee")
         self.active_mode = default_mode
         sess, _, _, is_fp16 = self._get_session(default_mode)
         self.model_path = self.model_paths[default_mode]
@@ -462,7 +467,10 @@ class PMREngine:
     def _resolve_mode(self, mode: str) -> str:
         if mode in self.model_paths:
             return mode
-        return "v3_vivid" if "v3_vivid" in self.model_paths else next(iter(self.model_paths))
+        for pref in ("v82_softknee", "v82_orig", "v4_faithful", "v3_vivid"):
+            if pref in self.model_paths:
+                return pref
+        return next(iter(self.model_paths))
 
     def _get_session(self, mode: str) -> tuple[ort.InferenceSession, str, str, bool]:
         m = self._resolve_mode(mode)
@@ -471,6 +479,7 @@ class PMREngine:
             so.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
             so.enable_mem_pattern = False
             so.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
+            so.log_severity_level = 3
             sess = ort.InferenceSession(str(self.model_paths[m]), sess_options=so, providers=self._providers)
             in_info = sess.get_inputs()[0]
             out_name = sess.get_outputs()[0].name
@@ -492,10 +501,14 @@ class PMREngine:
     def _run_patch(self, patch_u8: np.ndarray, mode: str) -> np.ndarray:
         sess, in_name, out_name, is_fp16 = self._get_session(mode)
         ph_in, pw_in = patch_u8.shape[:2]
-        pad_h = (32 - ph_in % 32) % 32
-        pad_w = (32 - pw_in % 32) % 32
+        # Pad to mult-32 and >= 256px (guarantees COLA-LSAN H/32 reflect pad never fails on tiny crops)
+        target_h = max(256, ((ph_in + 31) // 32) * 32)
+        target_w = max(256, ((pw_in + 31) // 32) * 32)
+        pad_h = target_h - ph_in
+        pad_w = target_w - pw_in
         if pad_h or pad_w:
-            work_pad = cv2.copyMakeBorder(patch_u8, 0, pad_h, 0, pad_w, cv2.BORDER_REFLECT_101)
+            border = cv2.BORDER_REFLECT_101 if (pad_h < ph_in and pad_w < pw_in) else cv2.BORDER_REPLICATE
+            work_pad = cv2.copyMakeBorder(patch_u8, 0, pad_h, 0, pad_w, border)
         else:
             work_pad = patch_u8
         dtype = np.float16 if is_fp16 else np.float32
@@ -542,7 +555,7 @@ class PMREngine:
                 wsum[y0:y1, x0:x1] += w2d
         return np.clip(acc / wsum, 0.0, 1.0)
 
-    def infer_neural(self, img_rgb_u8: np.ndarray, scale: float = 1.0, model_mode: str = "v3_vivid") -> np.ndarray:
+    def infer_neural(self, img_rgb_u8: np.ndarray, scale: float = 1.0, model_mode: str = "v82_softknee") -> np.ndarray:
         """Run selected ONNX model at the exact user-requested scale (1.0 = native uncompressed resolution)."""
         h, w = img_rgb_u8.shape[:2]
         eff_scale = float(np.clip(scale, 0.45, 1.0))

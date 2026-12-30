@@ -473,13 +473,21 @@ class HybridLocalGlobalSCA(nn.Module):
             )
         else:
             self.proj = nn.Conv2d(c, c, kernel_size=1, bias=True)
+        self.sk_mul: nn.Module | None = None
+        self.sk_out: nn.Module | None = None
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         loc = self.pool_v(self.pool_h(x))
         glob = x.mean(dim=(2, 3), keepdim=True)
         alpha = torch.sigmoid(self.glob_logit)
         ctx = loc + alpha * (glob - loc)
-        return x * self.proj(ctx)
+        w = self.proj(ctx)
+        if self.sk_mul is not None:
+            w = self.sk_mul(w)
+        out = x * w
+        if self.sk_out is not None:
+            out = self.sk_out(out)
+        return out
 
 
 class FastLocalWindowSCA(nn.Module):
@@ -498,14 +506,25 @@ class FastLocalWindowSCA(nn.Module):
         self.pool_h = nn.AvgPool2d(kernel_size=(1, eff_k), stride=1, padding=(0, pad), count_include_pad=False)
         self.pool_v = nn.AvgPool2d(kernel_size=(eff_k, 1), stride=1, padding=(pad, 0), count_include_pad=False)
         self.proj = nn.Conv2d(c, c, kernel_size=1, bias=True)
+        self.sk_mul: nn.Module | None = None
+        self.sk_out: nn.Module | None = None
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         if self.downsample:
             env = F.avg_pool2d(x, kernel_size=2, stride=2)
             env = self.proj(self.pool_v(self.pool_h(env)))
+            if self.sk_mul is not None:
+                env = self.sk_mul(env)
             env = F.interpolate(env, size=x.shape[-2:], mode="bilinear", align_corners=False)
-            return x * env
-        return x * self.proj(self.pool_v(self.pool_h(x)))
+            out = x * env
+        else:
+            w = self.proj(self.pool_v(self.pool_h(x)))
+            if self.sk_mul is not None:
+                w = self.sk_mul(w)
+            out = x * w
+        if self.sk_out is not None:
+            out = self.sk_out(out)
+        return out
 
 
 class _HybridNAFRefine(nn.Module):
@@ -874,6 +893,8 @@ class HybridLocalGlobalSCAv2(nn.Module):
             )
         else:
             self.proj = nn.Conv2d(c, c, kernel_size=1, bias=True)
+        self.sk_mul: nn.Module | None = None
+        self.sk_out: nn.Module | None = None
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         if self.downsample:
@@ -881,11 +902,20 @@ class HybridLocalGlobalSCAv2(nn.Module):
             loc = self.pool_v(self.pool_h(env))
             glob = env.mean(dim=(2, 3), keepdim=True)
             w = self.proj(loc + torch.sigmoid(self.glob_logit) * (glob - loc))
-            return x * F.interpolate(w, size=x.shape[-2:], mode="bilinear", align_corners=False)
-        loc = self.pool_v(self.pool_h(x))
-        glob = x.mean(dim=(2, 3), keepdim=True)
-        ctx = loc + torch.sigmoid(self.glob_logit) * (glob - loc)
-        return x * self.proj(ctx)
+            if self.sk_mul is not None:
+                w = self.sk_mul(w)
+            out = x * F.interpolate(w, size=x.shape[-2:], mode="bilinear", align_corners=False)
+        else:
+            loc = self.pool_v(self.pool_h(x))
+            glob = x.mean(dim=(2, 3), keepdim=True)
+            ctx = loc + torch.sigmoid(self.glob_logit) * (glob - loc)
+            w = self.proj(ctx)
+            if self.sk_mul is not None:
+                w = self.sk_mul(w)
+            out = x * w
+        if self.sk_out is not None:
+            out = self.sk_out(out)
+        return out
 
 
 class SpecSpatialBlockV3(nn.Module):

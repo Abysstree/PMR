@@ -1,10 +1,16 @@
-/* PMR Studio v0.2 Frontend Controller */
+/* PMR Studio v0.3 Frontend Controller */
 
 const THEME_LABELS = {
   vinyl: "暮夜流光",
   porcelain: "雾灰素雅",
   fjord: "暮海蓝调",
   acrylic: "冰透毛玻璃",
+};
+
+const MODEL_LABELS = {
+  v82_softknee: "v8.2 防爆",
+  v82_orig: "v8.2 原版(备)",
+  v4_faithful: "原色 v4",
 };
 
 const state = {
@@ -15,11 +21,11 @@ const state = {
   zoom100: false,
   config: {
     preset: "screen_hd",
-    model_mode: "v3_vivid",
+    model_mode: "v82_softknee",
     scale: 1.0,
-    tone_anchor: 0.25,
+    tone_anchor: 0.20,
     temporal_ema: 0.22,
-    chroma_clean: 0.35,
+    chroma_clean: 0.25,
     finish_enabled: true,
     look_filter: "none",
     exposure: 0.0,
@@ -123,7 +129,7 @@ function syncControlsFromConfig() {
   document.querySelectorAll("#modelSeg .seg-mini-btn").forEach((btn) => {
     btn.classList.toggle("active", btn.dataset.model === c.model_mode);
   });
-  $("valModel").textContent = c.model_mode === "v4_faithful" ? "原色 v4" : "清透 v3";
+  $("valModel").textContent = MODEL_LABELS[c.model_mode] || "v8.2 防爆";
 
   document.querySelectorAll("#scaleSeg .seg-mini-btn").forEach((btn) => {
     btn.classList.toggle("active", Math.abs(parseFloat(btn.dataset.scale) - c.scale) < 0.02);
@@ -177,10 +183,11 @@ function syncControlsFromConfig() {
   $("rectifyBtnText").textContent = hasRectify ? "已拉平" : "框选拉平";
   $("btnRectifyClear").classList.toggle("hidden", !hasRectify);
 
+  const modelLabel = MODEL_LABELS[c.model_mode] || "v8.2 防爆";
   const label =
-    c.preset === "pure_research" ? "原色纯去纹" :
+    c.preset === "pure_research" ? `原色纯去纹 · ${modelLabel}` :
     c.preset === "wide_moire" ? "宽纹清理" :
-    c.preset === "screen_hd" ? "录屏高清" : (c.model_mode === "v4_faithful" ? "自定义 · 原色 v4" : "自定义 · 清透 v3");
+    c.preset === "screen_hd" ? "录屏高清" : `自定义 · ${modelLabel}`;
   $("previewTagText").textContent = label;
 }
 
@@ -195,9 +202,9 @@ function applyPreset(key) {
   const p = state.presets[key];
   if (!p) {
     const fallback = {
-      screen_hd: { model_mode: "v3_vivid", scale: 1.0, tone_anchor: 0.25, temporal_ema: 0.22, chroma_clean: 0.35, finish_enabled: true, look_filter: "none", exposure: 0.0, contrast: 0.0, warmth: 0.0, dehaze: 0.45, sharpness: 0.45, micro_contrast: 0.12, vibrance: 0.15 },
-      wide_moire: { model_mode: "v3_vivid", scale: 0.65, tone_anchor: 0.25, temporal_ema: 0.25, chroma_clean: 0.65, finish_enabled: true, look_filter: "none", exposure: 0.0, contrast: 0.0, warmth: 0.0, dehaze: 0.50, sharpness: 0.55, micro_contrast: 0.14, vibrance: 0.18 },
-      pure_research: { model_mode: "v4_faithful", scale: 1.0, tone_anchor: 0.0, temporal_ema: 0.0, chroma_clean: 0.0, finish_enabled: false, look_filter: "none", exposure: 0.0, contrast: 0.0, warmth: 0.0, dehaze: 0.0, sharpness: 0.0, micro_contrast: 0.0, vibrance: 0.0 },
+      screen_hd: { model_mode: "v82_softknee", scale: 1.0, tone_anchor: 0.20, temporal_ema: 0.22, chroma_clean: 0.25, finish_enabled: true, look_filter: "none", exposure: 0.0, contrast: 0.0, warmth: 0.0, dehaze: 0.45, sharpness: 0.45, micro_contrast: 0.12, vibrance: 0.15 },
+      wide_moire: { model_mode: "v82_softknee", scale: 0.65, tone_anchor: 0.20, temporal_ema: 0.25, chroma_clean: 0.55, finish_enabled: true, look_filter: "none", exposure: 0.0, contrast: 0.0, warmth: 0.0, dehaze: 0.50, sharpness: 0.55, micro_contrast: 0.14, vibrance: 0.18 },
+      pure_research: { model_mode: "v82_softknee", scale: 1.0, tone_anchor: 0.0, temporal_ema: 0.0, chroma_clean: 0.0, finish_enabled: false, look_filter: "none", exposure: 0.0, contrast: 0.0, warmth: 0.0, dehaze: 0.0, sharpness: 0.0, micro_contrast: 0.0, vibrance: 0.0 },
     }[key];
     if (!fallback) return;
     state.config = { ...state.config, preset: key, ...fallback };
@@ -205,7 +212,7 @@ function applyPreset(key) {
     state.config = {
       ...state.config,
       preset: key,
-      model_mode: p.model_mode || "v3_vivid",
+      model_mode: p.model_mode || "v82_softknee",
       scale: p.scale,
       tone_anchor: p.tone_anchor,
       temporal_ema: p.temporal_ema,

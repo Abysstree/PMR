@@ -25,6 +25,7 @@ Strictly separated from the 15-epoch standardized gate. Supports both Paper 2 fl
 from __future__ import annotations
 
 import argparse
+import csv
 import io
 import json
 import math
@@ -56,8 +57,14 @@ from pmr_net.eval_lcdmoire import discover_lcdmoire_pairs  # noqa: E402
 from pmr_net.eval_official_uhdm import OfficialUHDMSSIM, _official_psnr, _pad_official, _unpad_official  # noqa: E402
 from pmr_net.find_and_bench_spiral_moire import _rainbow_residual_rms  # noqa: E402
 from pmr_net.make_10img_4way_audit import _render_panel_with_inset, _save_4way_grid, _to_u8  # noqa: E402
-from pmr_net.model_v7 import build_pmrnet_v75  # noqa: E402
-from pmr_net.model_v8 import build_pmrnet_v82  # noqa: E402
+from pmr_net.model_v7 import _LinearLKA, build_pmrnet_v75  # noqa: E402
+from pmr_net.model_v8 import (  # noqa: E402
+    FastLocalWindowSCA,
+    HybridLocalGlobalSCA,
+    HybridLocalGlobalSCAv2,
+    build_pmrnet_v82,
+)
+from pmr_net.soft_knee import attach_soft_knee, load_soft_knee_spec, save_soft_knee_spec  # noqa: E402
 from pmr_net.shootout_2ep import save_strip  # noqa: E402
 from pmr_net.shootout_v7_15ep import (  # noqa: E402
     OUT_DIR as GATE15_DIR,
@@ -77,6 +84,17 @@ from pmr_net.train_v5 import ModelEMA  # noqa: E402
 MZNET_OFFICIAL_CKPT = REPO_ROOT / "baselines" / "MZNet" / "checkpoints" / "MZNet_M_UHDM.pth"
 LCD23_MOIRE = Path("/home/abyss/datasets/lcdmoire/ValidationMoire/000023.png")
 LCD23_GT = Path("/home/abyss/datasets/lcdmoire/ValidationClear/000023.png")
+
+
+def _resolve_selfbuild_photo(fname: str) -> Path | None:
+    for root in (
+        Path("/mnt/d/abyss/Projects/PMoireR/datasets_selfbuild/photos/paired/moire"),
+        Path("/mnt/d/abyss/Projects/PMoireR/photos/paired/moire"),
+    ):
+        p = root / fname
+        if p.is_file():
+            return p
+    return None
 
 ARCH_SPECS = {
     "v82": {
@@ -136,47 +154,105 @@ def eval_uhdm_full_fp32(
     lpips_fn,
     val50_names: set[str] | None = None,
     tag: str = "Full-UHDM fp32",
+    csv_path: Path | None = None,
 ) -> dict:
     model.eval()
     prev_mm, prev_cu = torch.backends.cuda.matmul.allow_tf32, torch.backends.cudnn.allow_tf32
     torch.backends.cuda.matmul.allow_tf32 = False
     torch.backends.cudnn.allow_tf32 = False
-    psnrs, ssims, lpipss = [], [], []
+
+    probe = {"ending_max": 0.0, "all_lka_max": 0.0}
+    handles = []
+
+    def _hk_end(_m, _inp, out):
+        mx = float(out.detach().float().abs().max().item())
+        if mx > probe["ending_max"]:
+            probe["ending_max"] = mx
+
+    def _hk_lka(_m, _inp, out):
+        mx = float(out.detach().float().abs().max().item())
+        if mx > probe["all_lka_max"]:
+            probe["all_lka_max"] = mx
+
+    for nm, mod in model.named_modules():
+        if nm == "ending":
+            handles.append(mod.register_forward_hook(_hk_end))
+        elif isinstance(mod, _LinearLKA):
+            handles.append(mod.register_forward_hook(_hk_lka))
+
+    psnrs, psnrs_al, ssims, lpipss = [], [], [], []
     u_psnrs, u_ssims, u_lpipss = [], [], []
+    rows = []
     t0 = time.perf_counter()
     try:
         for i, (mp, gp) in enumerate(pairs, 1):
+            probe["ending_max"] = 0.0
+            probe["all_lka_max"] = 0.0
             with Image.open(mp) as im:
                 x = torch.from_numpy(np.asarray(im.convert("RGB"), dtype=np.float32) / 255.0).permute(2, 0, 1).unsqueeze(0).to(device)
             with Image.open(gp) as im:
                 g = torch.from_numpy(np.asarray(im.convert("RGB"), dtype=np.float32) / 255.0).permute(2, 0, 1).unsqueeze(0).to(device)
             y = run_pad32_fp32(model, x)
             p_v = _official_psnr(y, g)
+            y_al = (y - (y - g).mean(dim=(0, 2, 3), keepdim=True)).clamp(0.0, 1.0)
+            p_al = _official_psnr(y_al, g)
             s_v = float(ssim_fn(y, g).item())
             l_v = float(lpips_fn.forward(y, g, normalize=True).item())
             psnrs.append(p_v)
+            psnrs_al.append(p_al)
             ssims.append(s_v)
             lpipss.append(l_v)
-            if val50_names is not None and mp.name not in val50_names:
+            is_v = (mp.name in val50_names) if val50_names is not None else False
+            if val50_names is not None and not is_v:
                 u_psnrs.append(p_v)
                 u_ssims.append(s_v)
                 u_lpipss.append(l_v)
+            row = {
+                "image": mp.name,
+                "psnr": round(p_v, 4),
+                "psnr_mean_aligned": round(p_al, 4),
+                "ssim": round(s_v, 4),
+                "lpips": round(l_v, 4),
+                "ending_max_abs": round(probe["ending_max"], 3),
+                "all_lka_max": round(probe["all_lka_max"], 2),
+            }
+            if val50_names is not None:
+                row["is_val50"] = 1 if is_v else 0
+            rows.append(row)
             step_log = 400 if len(pairs) > 500 else 100
             if i % step_log == 0 or i == len(pairs):
+                n14 = sum(1 for r in rows if r["ending_max_abs"] > 1.4)
                 print(
                     f"    [{tag}] {i}/{len(pairs)} | running PSNR={np.mean(psnrs):.3f} dB "
-                    f"SSIM={np.mean(ssims):.4f} LPIPS={np.mean(lpipss):.4f} ({time.perf_counter() - t0:.0f}s)",
+                    f"SSIM={np.mean(ssims):.4f} LPIPS={np.mean(lpipss):.4f} | end>1.4:{n14} ({time.perf_counter() - t0:.0f}s)",
                     flush=True,
                 )
     finally:
+        for h in handles:
+            h.remove()
         torch.backends.cuda.matmul.allow_tf32 = prev_mm
         torch.backends.cudnn.allow_tf32 = prev_cu
+
+    if csv_path is not None and rows:
+        csv_path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = csv_path.with_suffix(".csv.tmp")
+        with tmp.open("w", newline="", encoding="utf-8") as f:
+            w = csv.DictWriter(f, fieldnames=list(rows[0].keys()))
+            w.writeheader()
+            w.writerows(rows)
+        tmp.replace(csv_path)
+
     out = {
         "n": len(pairs),
         "precision": "ieee_fp32_official_pad",
         "psnr": round(float(np.mean(psnrs)), 4),
+        "psnr_mean_aligned": round(float(np.mean(psnrs_al)), 4),
         "ssim": round(float(np.mean(ssims)), 4),
         "lpips": round(float(np.mean(lpipss)), 4),
+        "n_ending_gt1p4": sum(1 for r in rows if r["ending_max_abs"] > 1.4),
+        "n_ending_gt2p5": sum(1 for r in rows if r["ending_max_abs"] > 2.5),
+        "max_ending_abs": round(max(r["ending_max_abs"] for r in rows), 3) if rows else 0.0,
+        "max_lka_abs": round(max(r["all_lka_max"] for r in rows), 2) if rows else 0.0,
         "wall_s": round(time.perf_counter() - t0, 1),
     }
     if u_psnrs:
@@ -243,6 +319,7 @@ def run_milestone_audit(
     device: torch.device,
     out_dir: Path,
     mirror_dir: Path,
+    softknee_spec: dict | None = None,
 ) -> dict:
     """Paper-grade audit at Ep 30 / 60 / 100 without touching training model state."""
     t_audit = time.perf_counter()
@@ -253,6 +330,16 @@ def run_milestone_audit(
     print(f"\n================ MILESTONE AUDIT: {label} @ Ep {epoch:03d} (step={step}) ================", flush=True)
 
     eval_m = spec["builder"](**spec["cfg"]).to(device).eval()
+    if softknee_spec is not None:
+        attach_soft_knee(
+            eval_m,
+            softknee_spec["q_out"],
+            softknee_spec["q_mul"],
+            t_mult=softknee_spec["t_mult"],
+            m_mult=softknee_spec["m_mult"],
+            scope=softknee_spec.get("scope", "both"),
+            target=softknee_spec.get("target", "lka"),
+        )
     eval_m.load_state_dict(ema_state)
 
     ssim_fn = OfficialUHDMSSIM().to(device)
@@ -260,19 +347,49 @@ def run_milestone_audit(
 
     # 1. Official Full-500 (+ Unseen-450) UHDM 4K pure IEEE fp32
     val50_names = {mp.name for mp, _ in val50_pairs}
-    full500 = eval_uhdm_full_fp32(eval_m, all_val, device, ssim_fn, lpips_fn, val50_names=val50_names, tag="Full-UHDM fp32")
+    full500 = eval_uhdm_full_fp32(
+        eval_m,
+        all_val,
+        device,
+        ssim_fn,
+        lpips_fn,
+        val50_names=val50_names,
+        tag="Full-UHDM fp32",
+        csv_path=ms_dir / f"per_image_uhdm500_ep{epoch:03d}.csv",
+    )
     print(
         f"  [{label} Ep{epoch:03d}] FULL-500 UHDM IEEE-fp32: PSNR={full500['psnr']:.3f} dB "
-        f"(Unseen450={full500['unseen450']['psnr']:.3f}) | SSIM={full500['ssim']:.4f} | LPIPS={full500['lpips']:.4f}",
+        f"(Unseen450={full500['unseen450']['psnr']:.3f}) | SSIM={full500['ssim']:.4f} | LPIPS={full500['lpips']:.4f} | "
+        f"end>1.4:{full500['n_ending_gt1p4']} max_end={full500['max_ending_abs']:.2f}",
         flush=True,
     )
 
     # 2. Official Zero-Shot FHDMi-2019 & LCDMoiré-100 (pure IEEE fp32, identical to audit_rigorous_paper.py!)
     fhdmi_pairs = _discover_fhdmi_official_test(Path("/home/abyss/datasets/fhdmi_data/official_test"))
     lcd_pairs = discover_lcdmoire_pairs(Path("/home/abyss/datasets/lcdmoire"))
-    zs_fhdmi = eval_uhdm_full_fp32(eval_m, fhdmi_pairs, device, ssim_fn, lpips_fn, tag="FHDMi-2019 fp32")
-    zs_lcd = eval_uhdm_full_fp32(eval_m, lcd_pairs, device, ssim_fn, lpips_fn, tag="LCDMoire-100 fp32")
-    print(f"  [{label} Ep{epoch:03d}] Official FHDMi-2019={zs_fhdmi['psnr']:.3f} dB | LCDMoire-100={zs_lcd['psnr']:.3f} dB", flush=True)
+    zs_fhdmi = eval_uhdm_full_fp32(
+        eval_m,
+        fhdmi_pairs,
+        device,
+        ssim_fn,
+        lpips_fn,
+        tag="FHDMi-2019 fp32",
+        csv_path=ms_dir / f"per_image_fhdmi2019_ep{epoch:03d}.csv",
+    )
+    zs_lcd = eval_uhdm_full_fp32(
+        eval_m,
+        lcd_pairs,
+        device,
+        ssim_fn,
+        lpips_fn,
+        tag="LCDMoire-100 fp32",
+        csv_path=ms_dir / f"per_image_lcdmoire100_ep{epoch:03d}.csv",
+    )
+    print(
+        f"  [{label} Ep{epoch:03d}] Official FHDMi-2019={zs_fhdmi['psnr']:.3f} dB (end>1.4:{zs_fhdmi['n_ending_gt1p4']} max_end={zs_fhdmi['max_ending_abs']:.2f}) | "
+        f"LCDMoire-100={zs_lcd['psnr']:.3f} dB (end>1.4:{zs_lcd['n_ending_gt1p4']} max_end={zs_lcd['max_ending_abs']:.2f})",
+        flush=True,
+    )
 
     # 3. 5-grid forensic + sub20 scale consistency + Clean-ID-50
     grid_5 = {}
@@ -325,12 +442,17 @@ def run_milestone_audit(
     ck15 = torch.load(str(spec["gate15_ckpt"]), map_location="cpu", weights_only=False)
     gate15_m.load_state_dict(ck15["ema"])
 
-    refs = _ensure_esdnet_refs(REF_CACHE_DIR, device)
     probe_bands = {}
-    for nm, _, roi_k, crop_cfg in VISUAL_TARGETS:
-        if nm not in refs:
+    for nm, rel_or_name, roi_k, crop_cfg in VISUAL_TARGETS:
+        photo_p = _resolve_selfbuild_photo(Path(rel_or_name).name)
+        if photo_p is None:
+            print(f"  [Skip visual] {nm} not found on disk.", flush=True)
             continue
-        raw = refs[nm]["raw_18mp"]
+        with Image.open(photo_p) as im:
+            im_rgb = ImageOps.exif_transpose(im).convert("RGB")
+            raw = np.asarray(im_rgb, dtype=np.uint8)
+            w0, h0 = im_rgb.size
+            raw_1920 = np.asarray(im_rgb.resize((1920, int(round(h0 * 1920.0 / w0))), Image.Resampling.LANCZOS), dtype=np.uint8)
         y_m700 = infer_tiled_pad32(mzm700, True, raw, device)
         y_15 = infer_tiled_pad32(gate15_m, False, raw, device)
         y_cur = infer_tiled_pad32(eval_m, False, raw, device)
@@ -345,7 +467,6 @@ def run_milestone_audit(
             crop_box=crop_cfg,
         )
         if roi_k is not None:
-            raw_1920 = refs[nm]["raw_1920"]
             y_cur_1920 = infer_tiled_pad32(eval_m, False, raw_1920, device)
             probe_bands[f"{nm}_native18mp"] = {
                 "mznet_m_700ep": measure_roi_bands(y_m700, CLEAN_ROIS[roi_k]),
@@ -358,29 +479,31 @@ def run_milestone_audit(
 
     # 5. Extreme spiral stress checks (`ui_01_01` 1920p + `LCDMoiré 000023`)
     spiral_audit = {}
-    with Image.open(UI01_PATH) as im:
-        im_rgb = ImageOps.exif_transpose(im).convert("RGB")
-        w0, h0 = im_rgb.size
-        u01_19 = np.asarray(im_rgb.resize((1920, int(round(h0 * 1920.0 / w0))), Image.Resampling.LANCZOS), dtype=np.uint8)
-    ym_u = infer_tiled_pad32(mzm700, True, u01_19, device)
-    y15_u = infer_tiled_pad32(gate15_m, False, u01_19, device)
-    yc_u = infer_tiled_pad32(eval_m, False, u01_19, device)
-    mt_in, mt_m, mt_15, mt_c = (
-        measure_curved_ring_moire(u01_19),
-        measure_curved_ring_moire(ym_u),
-        measure_curved_ring_moire(y15_u),
-        measure_curved_ring_moire(yc_u),
-    )
-    spiral_audit["ui_01_01_1920p"] = {"input": mt_in, "mznet_m_700ep": mt_m, f"{prefix}_15ep": mt_15, f"{prefix}_ep{epoch:03d}": mt_c}
-    _save_4way_grid(
-        [
-            _render_panel_with_inset(u01_19, f"Input (1920p) | chr={mt_in['chroma_rms']:.2f} mac={mt_in['macro_rms']:.2f}", UI01_ROI),
-            _render_panel_with_inset(ym_u, f"MZNet-M 700ep | chr={mt_m['chroma_rms']:.2f} mac={mt_m['macro_rms']:.2f}", UI01_ROI),
-            _render_panel_with_inset(y15_u, f"{label} 15ep | chr={mt_15['chroma_rms']:.2f} mac={mt_15['macro_rms']:.2f}", UI01_ROI),
-            _render_panel_with_inset(yc_u, f"{label} Ep{epoch:03d} | chr={mt_c['chroma_rms']:.2f} mac={mt_c['macro_rms']:.2f}", UI01_ROI),
-        ],
-        ms_dir / "ui01_1920p_4way.jpg",
-    )
+    ui01_p = _resolve_selfbuild_photo("ui_01_01.jpg")
+    if ui01_p is not None:
+        with Image.open(ui01_p) as im:
+            im_rgb = ImageOps.exif_transpose(im).convert("RGB")
+            w0, h0 = im_rgb.size
+            u01_19 = np.asarray(im_rgb.resize((1920, int(round(h0 * 1920.0 / w0))), Image.Resampling.LANCZOS), dtype=np.uint8)
+        ym_u = infer_tiled_pad32(mzm700, True, u01_19, device)
+        y15_u = infer_tiled_pad32(gate15_m, False, u01_19, device)
+        yc_u = infer_tiled_pad32(eval_m, False, u01_19, device)
+        mt_in, mt_m, mt_15, mt_c = (
+            measure_curved_ring_moire(u01_19),
+            measure_curved_ring_moire(ym_u),
+            measure_curved_ring_moire(y15_u),
+            measure_curved_ring_moire(yc_u),
+        )
+        spiral_audit["ui_01_01_1920p"] = {"input": mt_in, "mznet_m_700ep": mt_m, f"{prefix}_15ep": mt_15, f"{prefix}_ep{epoch:03d}": mt_c}
+        _save_4way_grid(
+            [
+                _render_panel_with_inset(u01_19, f"Input (1920p) | chr={mt_in['chroma_rms']:.2f} mac={mt_in['macro_rms']:.2f}", UI01_ROI),
+                _render_panel_with_inset(ym_u, f"MZNet-M 700ep | chr={mt_m['chroma_rms']:.2f} mac={mt_m['macro_rms']:.2f}", UI01_ROI),
+                _render_panel_with_inset(y15_u, f"{label} 15ep | chr={mt_15['chroma_rms']:.2f} mac={mt_15['macro_rms']:.2f}", UI01_ROI),
+                _render_panel_with_inset(yc_u, f"{label} Ep{epoch:03d} | chr={mt_c['chroma_rms']:.2f} mac={mt_c['macro_rms']:.2f}", UI01_ROI),
+            ],
+            ms_dir / "ui01_1920p_4way.jpg",
+        )
 
     with torch.inference_mode():
         x23_u = np.asarray(Image.open(LCD23_MOIRE).convert("RGB"), dtype=np.uint8)
@@ -407,8 +530,19 @@ def run_milestone_audit(
 
     # 6. Single-file DirectML FP16 ONNX export
     onnx_cpu = spec["builder"](**spec["cfg"]).cpu().eval()
+    if softknee_spec is not None:
+        attach_soft_knee(
+            onnx_cpu,
+            softknee_spec["q_out"],
+            softknee_spec["q_mul"],
+            t_mult=softknee_spec["t_mult"],
+            m_mult=softknee_spec["m_mult"],
+            scope=softknee_spec.get("scope", "both"),
+            target=softknee_spec.get("target", "lka"),
+        )
     onnx_cpu.load_state_dict(ema_state)
-    onnx_info = export_single_fp16_onnx(onnx_cpu, out_dir / f"{prefix}_ep{epoch:03d}_fp16.onnx")
+    onnx_tag = "_softknee" if softknee_spec is not None else ""
+    onnx_info = export_single_fp16_onnx(onnx_cpu, out_dir / f"{prefix}{onnx_tag}_ep{epoch:03d}_fp16.onnx")
     del eval_m, mzm700, gate15_m, onnx_cpu, ssim_fn, lpips_fn
     torch.cuda.empty_cache()
 
@@ -539,6 +673,15 @@ def main():
     ap.add_argument("--ema-decay", type=float, default=0.999)
     ap.add_argument("--eval-every", type=int, default=5)
     ap.add_argument("--milestones", type=str, default="30,60,100")
+    ap.add_argument("--out-dir", type=str, default=None, help="Optional forked WSL checkpoint output dir")
+    ap.add_argument("--mirror-dir", type=str, default=None, help="Optional forked Windows experiment mirror dir")
+    ap.add_argument("--overwrite-milestones", action="store_true", help="Allow overwriting existing milestone_epXXX.pth")
+    ap.add_argument("--softknee-auto-calib", action="store_true", help="Calibrate 30 full-4K train p99.99 & attach C1 Soft-Knee")
+    ap.add_argument("--softknee-calib-json", type=str, default=None, help="Path to pre-calibrated softknee_thresholds_4k.json")
+    ap.add_argument("--softknee-t-mult", type=float, default=1.5, help="Threshold T = t_mult * Q_4k")
+    ap.add_argument("--softknee-m-mult", type=float, default=0.5, help="Margin m = m_mult * Q_4k (ceiling = (t_mult + m_mult) * Q_4k)")
+    ap.add_argument("--softknee-scope", choices=("out", "both"), default="both")
+    ap.add_argument("--softknee-target", choices=("lka", "all"), default="lka", help="Attach Soft-Knee to _LinearLKA only (27) or LKA+SCA (59)")
     ap.add_argument("--resume", action="store_true", help="Resume bit-for-bit from resume_latest.pth if present")
     ap.add_argument("--max-hours", type=float, default=None, help="Gracefully pause after N hours")
     ap.add_argument("--stop-at-epoch", type=int, default=None, help="Optional early stop after completing epoch K")
@@ -555,8 +698,8 @@ def main():
         _run_smoke_test(spec, device)
         return
 
-    out_dir: Path = spec["out_dir"]
-    mirror_dir: Path = spec["mirror_dir"]
+    out_dir: Path = Path(args.out_dir) if args.out_dir else spec["out_dir"]
+    mirror_dir: Path = Path(args.mirror_dir) if args.mirror_dir else spec["mirror_dir"]
     out_dir.mkdir(parents=True, exist_ok=True)
     mirror_dir.mkdir(parents=True, exist_ok=True)
 
@@ -596,10 +739,33 @@ def main():
     ep_logs: list[dict] = []
     milestone_reports: dict[str, dict] = {}
 
+    softknee_spec: dict | None = None
+    sk_json_path = Path(args.softknee_calib_json) if args.softknee_calib_json else (out_dir / "softknee_thresholds_4k.json")
+
     if args.resume and resume_path.is_file():
         rck = torch.load(str(resume_path), map_location="cpu", weights_only=False)
-        model.load_state_dict(rck["model"])
-        ema.ema.load_state_dict(rck["ema"])
+        if rck.get("softknee_spec") is not None:
+            softknee_spec = rck["softknee_spec"]
+            attach_soft_knee(
+                model,
+                softknee_spec["q_out"],
+                softknee_spec["q_mul"],
+                t_mult=softknee_spec["t_mult"],
+                m_mult=softknee_spec["m_mult"],
+                scope=softknee_spec.get("scope", "both"),
+                target=softknee_spec.get("target", "lka"),
+            )
+            attach_soft_knee(
+                ema.ema,
+                softknee_spec["q_out"],
+                softknee_spec["q_mul"],
+                t_mult=softknee_spec["t_mult"],
+                m_mult=softknee_spec["m_mult"],
+                scope=softknee_spec.get("scope", "both"),
+                target=softknee_spec.get("target", "lka"),
+            )
+        model.load_state_dict(rck["model"], strict=True)
+        ema.ema.load_state_dict(rck["ema"], strict=True)
         opt.load_state_dict(rck["opt"])
         for st in opt.state.values():
             for k, v in st.items():
@@ -620,6 +786,104 @@ def main():
         print(
             f"[Resume] Loaded {resume_path} -> Ep {start_ep:03d}/{args.epochs} "
             f"(step={step}/{total_steps}, best_val50={best_val50:.3f} dB, prior_wall={prior_wall_s/3600:.2f}h)",
+            flush=True,
+        )
+
+    # First-time Soft-Knee attachment (e.g., forking from unmodified Ep 59 checkpoint)
+    if softknee_spec is None and (args.softknee_auto_calib or args.softknee_calib_json):
+        if sk_json_path.is_file():
+            softknee_spec = load_soft_knee_spec(sk_json_path)
+            softknee_spec["target"] = args.softknee_target
+            softknee_spec["t_mult"] = float(args.softknee_t_mult)
+            softknee_spec["m_mult"] = float(args.softknee_m_mult)
+            softknee_spec["scope"] = args.softknee_scope
+            print(f"[Soft-Knee] Loaded calibration from {sk_json_path}", flush=True)
+        else:
+            print("[Soft-Knee] Calibrating per-module p99.99 on 30 full-4K UHDM train images (IEEE fp32)...", flush=True)
+            prev_mm, prev_cu = torch.backends.cuda.matmul.allow_tf32, torch.backends.cudnn.allow_tf32
+            torch.backends.cuda.matmul.allow_tf32 = False
+            torch.backends.cudnn.allow_tf32 = False
+            sca_types = (FastLocalWindowSCA, HybridLocalGlobalSCA, HybridLocalGlobalSCAv2)
+            q_out: dict[str, list[float]] = {}
+            q_mul: dict[str, list[float]] = {}
+            hs = []
+
+            def _rec_q(store: dict[str, list[float]], nm: str):
+                def _fn(_m, _inp, out):
+                    ab = out.detach().float().abs().flatten()
+                    st = max(1, ab.numel() // 1_500_000)
+                    store.setdefault(nm, []).append(float(ab[::st].quantile(0.9999).item()))
+                return _fn
+
+            ema.ema.eval()
+            for nm, mod in ema.ema.named_modules():
+                if isinstance(mod, (_LinearLKA, *sca_types)):
+                    hs.append(mod.register_forward_hook(_rec_q(q_out, nm)))
+                    if isinstance(mod, _LinearLKA):
+                        hs.append(mod.conv1.register_forward_hook(_rec_q(q_mul, f"{nm}.conv1")))
+                    else:
+                        hs.append(mod.proj.register_forward_hook(_rec_q(q_mul, f"{nm}.proj")))
+            cal_pairs = train_pairs[:: max(1, len(train_pairs) // 30)][:30]
+            try:
+                with torch.inference_mode():
+                    for idx, (mp, _) in enumerate(cal_pairs, 1):
+                        with Image.open(mp) as im:
+                            x4 = torch.from_numpy(np.asarray(im.convert("RGB"), dtype=np.float32) / 255.0).permute(2, 0, 1).unsqueeze(0).to(device)
+                        xp, _ = _pad_official(x4, mult=32)
+                        with torch.amp.autocast("cuda", enabled=False):
+                            _ = ema.ema(xp)[0]
+                        if idx % 10 == 0 or idx == len(cal_pairs):
+                            print(f"  [Soft-Knee 4K Calib] {idx:2d}/{len(cal_pairs)}", flush=True)
+            finally:
+                for h in hs:
+                    h.remove()
+                torch.backends.cuda.matmul.allow_tf32 = prev_mm
+                torch.backends.cudnn.allow_tf32 = prev_cu
+                torch.cuda.empty_cache()
+
+            q_out_ref = {k: max(v) for k, v in q_out.items()}
+            q_mul_ref = {k: max(v) for k, v in q_mul.items()}
+            softknee_spec = save_soft_knee_spec(
+                sk_json_path,
+                q_out_ref,
+                q_mul_ref,
+                t_mult=args.softknee_t_mult,
+                m_mult=args.softknee_m_mult,
+                scope=args.softknee_scope,
+                target=args.softknee_target,
+                meta={"n_train_4k_imgs": len(cal_pairs), "calibrated_at_start_ep": start_ep},
+            )
+            save_soft_knee_spec(
+                mirror_dir / "softknee_thresholds_4k.json",
+                q_out_ref,
+                q_mul_ref,
+                t_mult=args.softknee_t_mult,
+                m_mult=args.softknee_m_mult,
+                scope=args.softknee_scope,
+                target=args.softknee_target,
+                meta={"n_train_4k_imgs": len(cal_pairs), "calibrated_at_start_ep": start_ep},
+            )
+        c_m = attach_soft_knee(
+            model,
+            softknee_spec["q_out"],
+            softknee_spec["q_mul"],
+            t_mult=softknee_spec["t_mult"],
+            m_mult=softknee_spec["m_mult"],
+            scope=softknee_spec.get("scope", "both"),
+            target=softknee_spec.get("target", "lka"),
+        )
+        c_e = attach_soft_knee(
+            ema.ema,
+            softknee_spec["q_out"],
+            softknee_spec["q_mul"],
+            t_mult=softknee_spec["t_mult"],
+            m_mult=softknee_spec["m_mult"],
+            scope=softknee_spec.get("scope", "both"),
+            target=softknee_spec.get("target", "lka"),
+        )
+        print(
+            f"[Soft-Knee Attached] target={softknee_spec.get('target','lka')} T={softknee_spec['t_mult']}xQ "
+            f"m={softknee_spec['m_mult']}xQ (scope={softknee_spec.get('scope','both')}) | model={c_m} ema={c_e} | wd=0.0 unchanged",
             flush=True,
         )
 
@@ -730,6 +994,7 @@ def main():
                     {
                         "arch": spec["prefix"],
                         "model_cfg": spec["cfg"],
+                        "softknee_spec": softknee_spec,
                         "epoch": ep,
                         "step": step,
                         "val50": ev,
@@ -758,60 +1023,74 @@ def main():
 
         total_wall_s = prior_wall_s + (time.perf_counter() - t_session)
 
-        # Save milestone weights & run full paper-grade milestone audit (Ep 30 / 60 / 100)
-        if is_milestone:
-            ema_cpu_sd = {k: v.detach().cpu().clone() for k, v in ema.ema.state_dict().items()}
+        def _save_resume() -> None:
             atomic_torch_save(
                 {
                     "arch": spec["prefix"],
                     "model_cfg": spec["cfg"],
+                    "softknee_spec": softknee_spec,
                     "epochs": args.epochs,
                     "epoch": ep,
                     "step": step,
                     "wall_s": round(total_wall_s, 1),
-                    "model": {k: v.detach().cpu() for k, v in model.state_dict().items()},
-                    "ema": ema_cpu_sd,
+                    "best_val50_psnr": best_val50,
+                    "model": model.state_dict(),
+                    "ema": ema.ema.state_dict(),
+                    "opt": opt.state_dict(),
                     "ep_logs": ep_logs,
+                    "milestone_reports": milestone_reports,
+                    "rng_py": random.getstate(),
+                    "rng_np": np.random.get_state(),
+                    "rng_torch": torch.get_rng_state(),
+                    "rng_cuda": torch.cuda.get_rng_state_all() if torch.cuda.is_available() else [],
                 },
-                out_dir / f"milestone_ep{ep:03d}.pth",
+                resume_path,
             )
-            ms_rep = run_milestone_audit(
-                spec=spec,
-                ema_state=ema_cpu_sd,
-                epoch=ep,
-                step=step,
-                wall_s=total_wall_s,
-                all_val=all_val,
-                val50_pairs=val50_pairs,
-                sub20_pairs=sub20_pairs,
-                device=device,
-                out_dir=out_dir,
-                mirror_dir=mirror_dir,
-            )
-            milestone_reports[f"ep{ep:03d}"] = ms_rep
 
-        # Atomic lossless per-epoch resume checkpoint (always saved AFTER milestone so milestone is recorded!)
-        atomic_torch_save(
-            {
-                "arch": spec["prefix"],
-                "model_cfg": spec["cfg"],
-                "epochs": args.epochs,
-                "epoch": ep,
-                "step": step,
-                "wall_s": round(total_wall_s, 1),
-                "best_val50_psnr": best_val50,
-                "model": model.state_dict(),
-                "ema": ema.ema.state_dict(),
-                "opt": opt.state_dict(),
-                "ep_logs": ep_logs,
-                "milestone_reports": milestone_reports,
-                "rng_py": random.getstate(),
-                "rng_np": np.random.get_state(),
-                "rng_torch": torch.get_rng_state(),
-                "rng_cuda": torch.cuda.get_rng_state_all() if torch.cuda.is_available() else [],
-            },
-            resume_path,
-        )
+        # Save atomic resume checkpoint BEFORE milestone audit so audit I/O can never lose an epoch!
+        _save_resume()
+
+        # Save milestone weights & run full paper-grade milestone audit (Ep 30 / 60 / 100)
+        if is_milestone:
+            ms_ckpt_path = out_dir / f"milestone_ep{ep:03d}.pth"
+            if ms_ckpt_path.is_file() and not args.overwrite_milestones:
+                print(
+                    f"  [PROTECTED] {ms_ckpt_path} already exists; skipping overwrite (pass --overwrite-milestones to force).",
+                    flush=True,
+                )
+            else:
+                ema_cpu_sd = {k: v.detach().cpu().clone() for k, v in ema.ema.state_dict().items()}
+                atomic_torch_save(
+                    {
+                        "arch": spec["prefix"],
+                        "model_cfg": spec["cfg"],
+                        "softknee_spec": softknee_spec,
+                        "epochs": args.epochs,
+                        "epoch": ep,
+                        "step": step,
+                        "wall_s": round(total_wall_s, 1),
+                        "model": {k: v.detach().cpu() for k, v in model.state_dict().items()},
+                        "ema": ema_cpu_sd,
+                        "ep_logs": ep_logs,
+                    },
+                    ms_ckpt_path,
+                )
+                ms_rep = run_milestone_audit(
+                    spec=spec,
+                    ema_state=ema_cpu_sd,
+                    epoch=ep,
+                    step=step,
+                    wall_s=total_wall_s,
+                    all_val=all_val,
+                    val50_pairs=val50_pairs,
+                    sub20_pairs=sub20_pairs,
+                    device=device,
+                    out_dir=out_dir,
+                    mirror_dir=mirror_dir,
+                    softknee_spec=softknee_spec,
+                )
+                milestone_reports[f"ep{ep:03d}"] = ms_rep
+                _save_resume()
 
         # Check graceful pause conditions
         pause_reason = _check_pause(pause_files, t_session, args.max_hours)
