@@ -6,14 +6,14 @@
 
 Erase screen-capture moiré stripes, LCD pixel grids, and camera veiling glare on **18MP DSLR photos** and **1080p/4K handheld game recordings** — locally on your own GPU or CPU.
 
-[Download PMR Studio v0.2.0](https://github.com/Abysstree/PMR/releases/tag/v0.2.0) · [Visual Showcase](#1-visual-results--public-benchmarks--18mp-cross-device-captures) · [Architectures (`v3–v8`)](#2-pmrnet-architecture-evolution-v3v4--v72--v8) · [15-Ep Gate Leaderboard](#3-benchmarks-15-epoch-gate-leaderboard--deployment) · [Quick Start](#5-quick-start)
+[Download PMR Studio v0.3.0](https://github.com/Abysstree/PMR/releases/tag/v0.3.0) · [Visual Showcase](#1-visual-results--public-benchmarks--18mp-cross-device-captures) · [Architectures (`v3–v8`)](#2-pmrnet-architecture-evolution-v3v4--v72--v8) · [15-Ep Gate Leaderboard](#3-benchmarks-paper-grade-audit--deployment) · [Quick Start](#5-quick-start)
 
 <p>
   <strong>🇬🇧 English</strong> · <a href="docs/readme/README_CN.md">🇨🇳 简体中文</a>
 </p>
 
 <p>
-  <a href="https://github.com/Abysstree/PMR/releases/tag/v0.2.0"><img src="https://img.shields.io/badge/release-v0.2.0-3b82f6?style=flat-square" alt="Release v0.2.0"></a>
+  <a href="https://github.com/Abysstree/PMR/releases/tag/v0.3.0"><img src="https://img.shields.io/badge/release-v0.3.0-3b82f6?style=flat-square" alt="Release v0.3.0"></a>
   <img src="https://img.shields.io/badge/platform-Windows%20DX12%20%7C%20Linux%20CUDA-0f172a?style=flat-square" alt="Platform">
   <img src="https://img.shields.io/badge/runtime-DirectML%20%7C%20TensorRT%20FP16%20%7C%20CPU-10b981?style=flat-square" alt="Runtime">
   <a href="baselines/UHDM/LICENSE.md"><img src="https://img.shields.io/badge/license-Apache--2.0-64748b?style=flat-square" alt="License"></a>
@@ -33,14 +33,17 @@ Erase screen-capture moiré stripes, LCD pixel grids, and camera veiling glare o
 
 ---
 
-## PMR Studio v0.2.0 — Standalone Desktop App (Windows x64)
+## PMR Studio v0.3.0 — Standalone Desktop App (Windows x64)
 
-No Python, CUDA, or command line required. Download [`PMRStudio-v0.2.0-win64.zip`](https://github.com/Abysstree/PMR/releases/tag/v0.2.0), unzip, and run `PMRStudio.exe` directly on **any NVIDIA, AMD, or Intel DX12 GPU** (with automatic FP16 CPU fallback).
+No Python, CUDA, or command line required. Download [`PMRStudio-v0.3.0-win64.zip`](https://github.com/Abysstree/PMR/releases/tag/v0.3.0) (`188.2 MB`), unzip, and run `PMRStudio.exe` directly on **any NVIDIA, AMD, or Intel DX12 GPU** (with automatic FP16 CPU fallback).
 
-![PMR Studio v0.2.0 Photo Processing UI](assets/showcase/pmr_studio_v02_photo.png)
+![PMR Studio Photo Processing UI](assets/showcase/pmr_studio_v02_photo.png)
 
-- **Dual Built-In Self-Trained Engines:** Switch live between **`Clear v3` (`PMRNet v3`)** for crisp, punchy screen-capture clarity and **`Faithful v4` (`ID-PMRNet v4`)** for illumination-decoupled, halo-free document & starry-sky fidelity *(next-gen `v7.2 / v8` native DirectML FP16 ONNX engines targeting `v0.3`)*.
-- **Native `1.0×` Uncompressed Default + Automatic Lossless Tiling:** Processes photos and videos at full native resolution by default (`0.75×` / `0.65×` strictly user opt-in for coarse macro grids); 18MP DSLR images (`>2560 px`) automatically tile seamlessly at `2048 px` with `128 px` feathered overlap.
+- **Triple Built-In DirectML FP16 Engines (`v8.2` + `v4`):**
+  - **`v8.2 防爆 Ep 100` (Default, `24.16 MB`):** Forked `LKA-only C¹ Soft-Knee` (`±16384` FP16 NaN guard) reaching `22.79 dB` UHDM-500 / `20.66 dB` unseen FHDMi-2019 with **`0 / 2,619` activation explosions**.
+  - **`v8.2 原版 Ep 100` (Backup, `24.03 MB`):** Unmodified 100-ep `PMRNet-v8.2` (`22.80 dB` UHDM-500), faster DirectML inference without Soft-Knee ops.
+  - **`v4 原色 ID-PMRNet` (Legacy Faithful, `11.85 MB`):** Illumination-decoupled engine for maximum camera exposure faithfulness, zero document white halo, and full night-sky star preservation.
+- **Native `1.0×` Uncompressed Default + Automatic Lossless Tiling + Small-Image COLA Guard:** Processes photos and videos at full native resolution by default (`0.75×` / `0.65×` strictly user opt-in for coarse macro grids); 18MP DSLR images (`>2560 px`) automatically tile seamlessly at `2048 px` with `128 px` feathered overlap, and sub-256px crops are safely reflect-padded for `COLA-LSAN`.
 - **Screen-Capture Finish & Manual Grading:** Interactive before/after wipe slider, 4-corner perspective screen rectification, manual **Exposure / Contrast / Warmth / Dehaze / FidelityFX CAS Sharpness / Vibrance** sliders, and 4 one-click look filters (**Standard**, **Esports HD**, halo-free **Doc White**, **Soft Cinema**).
 - **Hardware-Accelerated Video Demoiréing:** Bundled portable FFmpeg (`NVENC H.264` with `libx264` fallback), motion-gated temporal stabilization, original FPS & audio pass-through, and optional side-by-side comparison export.
 - **Frameless Win11 Glass UI:** Four selectable ambient themes (**Dusk Fjord** default, **Midnight Vinyl**, **Mist Porcelain**, **Win11 Acrylic**).
@@ -97,7 +100,7 @@ Built on ECCV 2022 **ESDNet (`5.93M`)** inside `pmr_net/model.py` and shipped in
 
 ### B. Next-Gen Efficient Pure-Spatial 5-Level Backbone (`PMRNet-v7.1` → **`PMRNet-v7.5`**, `pmr_net/model_v7.py`)
 Pure-spatial engineering track (zero DCT/frequency ops) designed as a drop-in, ONNX-native replacement for 2025 SOTA **MZNet-M (`12.61M / 0.735T`, `9.26 GB` steady 4K VRAM, non-ONNX `cumsum` TLC)** at less than half the VRAM:
-- **Bidirectional Optimal-Order `FactorizedFFSC`:** Projects *before* upsampling (`small → big`) and downsamples *before* projecting (`big → small`), mathematically identical to MZNet's dense 480-ch `FFSC` while cutting **steady 4K allocated VRAM by `-56.8%` (`9.26 GB → 4.00 GB`; reserved `11.59–11.74 GB → 4.90–5.28 GB`)** verified identically under both `cudnn.benchmark=True` and `False`.
+- **Bidirectional Optimal-Order `FactorizedFFSC`:** Projects *before* upsampling (`small → big`) and downsamples *before* projecting (`big → small`), algebraically lossless (`140.84 dB` equivalence vs. MZNet's dense 480-ch `FFSC`). Isolated-subprocess attribution confirms this drop-in fusion operator alone cuts unmodified official `MZNet-M`'s steady 4K `fp32` VRAM by **`-65.2%` (`9.26 GB → 3.22 GB`; reserved `11.56 → 3.86 GB`)**; `PMRNet-v7.5` holds **`4.00 GB` steady (`-56.8%` vs. original `MZNet-M`)** while investing `+0.78 GB` into solid-2D/Diff-TLC quality and native ONNX deployability.
 - **Zero-Hole Solid-2D `AAMSDABv5` + Full `23×23` `H/32`:** Replaces MZNet's sparse `d=9` comb filters with fixed 4-ch cross-chromatic `3×3`, hole-free `7×7` isotropic (`5×5 + d=3`), and sequential solid-2D large kernels (`id + 1×K + K×1 + K×K`), paired with **`AFG-Head`** (`0.001M` params) to block 1-px LCD grid leakage.
 - **ONNX-Native Differentiable TLC (`PMRNet-v7.5`, `12.41M / 0.721T` conv/matmul MACs / `4.00 GB` steady VRAM):** Replaces both MZNet's non-ONNX `cumsum` TLC and `v7.4`'s global `SCA` with `0.5×` smooth-envelope `_FastLocalSCA (H/2, H/4)` + bounded `_HybridSpatialSCA (H/8..H/32)` — achieving **#1 15-ep Full-500 / Unseen-450 UHDM PSNR (`21.341 / 21.268 dB`)**, **`p < 10⁻⁶⁴` SSIM & `p < 10⁻¹¹` LPIPS wins**, and **`+0.279 dB` / `+0.783 dB` statistically significant zero-shot wins** on official FHDMi-2019 & LCDMoiré-100 in **`24.28 MB`** native DirectML FP16 ONNX (26 ops, 0 `Tanh/Erf/CumSum`).
 
@@ -201,7 +204,7 @@ Alongside our trained models, `baselines/UHDM/physics_ops.py` provides zero-trai
 
 ### Option A: Windows Desktop App (Recommended for End Users)
 
-Download [`PMRStudio-v0.2.0-win64.zip`](https://github.com/Abysstree/PMR/releases/tag/v0.2.0), extract anywhere, and double-click `PMRStudio.exe`.
+Download [`PMRStudio-v0.3.0-win64.zip`](https://github.com/Abysstree/PMR/releases/tag/v0.3.0), extract anywhere, and double-click `PMRStudio.exe`.
 
 ### Option B: Python / Research & Training CLI
 
@@ -250,8 +253,8 @@ Offline static result gallery (no server or GPU needed): open [`gallery/index.ht
 PMR/
 ├── README.md                     # English homepage
 ├── docs/readme/README_CN.md      # Simplified Chinese README (中文主页)
-├── desktop_app/                  # PMR Studio v0.2.0 (pywebview frameless UI, DirectML engine, PyInstaller build)
-├── pmr_net/                      # PMRNet v3/v4, v6.1, v7–v7.3, v8.0/v8.1 (COLA-LSAN + AFG-Head), 15-ep gate & evals
+├── desktop_app/                  # PMR Studio v0.3.0 (pywebview frameless UI, 3x DirectML FP16 engines, PyInstaller build)
+├── pmr_net/                      # PMRNet v3/v4, v6.1, v7–v7.6, v8.0–v8.3 (COLA-LSAN + AFG-Head + Bounded-LKA), 15-ep gate & audits
 ├── deploy/                       # Dynamic ONNX export, TensorRT 10.x builder, zero-copy IO-Binding, 7-backend bench
 ├── baselines/UHDM/               # Upstream ECCV 2022 ESDNet baseline + modernized CLI & physics_ops.py
 ├── scripts/                      # Best-of-breed showcase builder, zoom-inset collages, wipe GIFs & HTML gallery

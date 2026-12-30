@@ -15,6 +15,7 @@ from pathlib import Path
 
 LEADERBOARD_DIR = Path("/mnt/d/abyss/Projects/PMoireR/experiments/gate_15ep_leaderboard")
 CARDS_DIR = LEADERBOARD_DIR / "cards"
+EXP31_AUDIT_JSON = Path("/mnt/d/abyss/Projects/PMoireR/experiments/exp31_rigorous_paper_audit/rigorous_audit_summary.json")
 
 PROTOCOL = {
     "gate_epochs": 15,
@@ -39,6 +40,100 @@ def save_card(card: dict) -> Path:
     return p
 
 
+def _build_strict_fp32_rows(cards: list[dict]) -> list[dict]:
+    """Collect unified strict IEEE fp32 paper-audit rows from exp31 summary + new reproducible cards."""
+    rows = []
+
+    # 1. Load exp31 strict IEEE fp32 15ep anchors (Legacy RNG batch)
+    if EXP31_AUDIT_JSON.is_file():
+        exp31 = json.loads(EXP31_AUDIT_JSON.read_text(encoding="utf-8"))
+        hw_all = exp31.get("hardware_unified", {})
+        uhdm_all = exp31.get("splits_summary", {})
+        fhdmi_all = exp31.get("cross_dataset_official_fp32", {}).get("fhdmi_official_2019", {}).get("summary", {})
+        lcd_all = exp31.get("cross_dataset_official_fp32", {}).get("lcdmoire_val_100", {}).get("summary", {})
+        exp31_explosions = {
+            "pmrnet_v75_15ep": "0 / 2,119 (cross)",
+            "pmrnet_v82_15ep": "0 / 100 (LCD)",
+        }
+        for key in ("mznet_m_15ep_notlc", "mznet_m_15ep_tlc", "pmrnet_v75_15ep", "pmrnet_v81_15ep", "pmrnet_v82_15ep"):
+            if key not in uhdm_all or key not in hw_all:
+                continue
+            hw = hw_all[key]
+            bt = hw["cudnn_bench_True"]
+            bf = hw["cudnn_bench_False"]
+            u = uhdm_all[key]
+            f = fhdmi_all.get(key, {})
+            l = lcd_all.get(key, {})
+            rows.append(
+                {
+                    "name": hw["label"],
+                    "rng_batch": "Legacy (`exp18–30`)",
+                    "params_M": hw["params_M"],
+                    "macs_4k_T": hw["flop_counter_macs_4k_T"],
+                    "vram_steady_T": bt["vram_steady_GB"],
+                    "vram_pre_T": bt["vram_pre_warmup_GB"],
+                    "vram_steady_F": bf["vram_steady_GB"],
+                    "ms_T": bt["median_ms"],
+                    "ms_F": bf["median_ms"],
+                    "unseen450": u["unseen450_heldout"],
+                    "full500_psnr": u["full500"]["psnr"],
+                    "val50_fp32_psnr": u["val50_tuned"]["psnr"],
+                    "fhdmi": f,
+                    "lcd": l,
+                    "clean_id": u.get("clean_id_50_fp32"),
+                    "explosions": exp31_explosions.get(key, "—"),
+                }
+            )
+
+    # 2. Load new reproducible strict IEEE fp32 cards (exp35+)
+    for c in cards:
+        if "uhdm_unseen450_ieee_fp32" not in c:
+            continue
+        hw = c["hardware"]
+        u_un = c["uhdm_unseen450_ieee_fp32"]
+        u_full = c["uhdm_full500_ieee_fp32"]
+        u_v50 = c.get("val50_4k_ieee_fp32", {})
+        f = c.get("fhdmi_official_2019_ieee_fp32", {})
+        l = c.get("lcdmoire_val_100_ieee_fp32", {})
+        cid_map = c.get("clean_id_50", {})
+        clean_id = cid_map.get(c["id"]) if isinstance(cid_map, dict) else cid_map
+        n_exp = int(u_full.get("n_ending_gt1p4", 0)) + int(f.get("n_ending_gt1p4", 0)) + int(l.get("n_ending_gt1p4", 0))
+        max_end = max(
+            float(u_full.get("max_ending_abs", 0.0)),
+            float(f.get("max_ending_abs", 0.0)),
+            float(l.get("max_ending_abs", 0.0)),
+        )
+        repro = c.get("repro_meta", {})
+        batch_lbl = (
+            f"Repro (`s={repro.get('init_seed')}/d={repro.get('data_seed')}`)"
+            if repro.get("deterministic_loader")
+            else "Legacy"
+        )
+        rows.append(
+            {
+                "name": c["name"],
+                "rng_batch": batch_lbl,
+                "params_M": hw["params_M"],
+                "macs_4k_T": hw["macs_4k_T"],
+                "vram_steady_T": hw["vram_4k_GB"],
+                "vram_pre_T": hw.get("vram_pre_warmup_GB", hw["vram_4k_GB"]),
+                "vram_steady_F": hw.get("vram_bench_false_GB", hw["vram_4k_GB"]),
+                "ms_T": hw["infer_4k_ms"],
+                "ms_F": hw.get("infer_4k_bench_false_ms", hw["infer_4k_ms"]),
+                "unseen450": u_un,
+                "full500_psnr": u_full["psnr"],
+                "val50_fp32_psnr": u_v50.get("psnr"),
+                "fhdmi": f,
+                "lcd": l,
+                "clean_id": clean_id,
+                "explosions": f"{n_exp} / 2,619 (`max {max_end:.2f}`)",
+            }
+        )
+
+    rows.sort(key=lambda r: r["unseen450"]["psnr"], reverse=True)
+    return rows
+
+
 def rebuild_leaderboard() -> Path:
     CARDS_DIR.mkdir(parents=True, exist_ok=True)
     cards = []
@@ -46,42 +141,78 @@ def rebuild_leaderboard() -> Path:
         cards.append(json.loads(f.read_text(encoding="utf-8")))
     cards.sort(key=lambda c: c.get("val50_4k", {}).get("psnr", -1.0), reverse=True)
 
+    strict_rows = _build_strict_fp32_rows(cards)
+
     lines = [
         "# 15-Epoch Standardized Gate Leaderboard (UHDM 4K)",
         "",
-        "> **Fixed Gate Protocol**: `15 epochs (33,750 steps, BS=2, Seed=2026)` · `768x768` official UHDM (no rot90/flip) · Official `1.0*(L1 + VGG224_relu3_3)` on `(out1, out2, out3)` · `Adam(4e-4 -> 1e-5 Cosine, betas=(0.9, 0.9), wd=0, warmup=300, clip=5.0)` · `EMA 0.998`.",
+        "> **Fixed Gate Protocol**: `15 epochs (33,750 steps, BS=2)` · `768x768` official UHDM (no rot90/flip) · Official `1.0*(L1 + VGG224_relu3_3)` on `(out1, out2, out3)` · `Adam(4e-4 -> 1e-5 Cosine, betas=(0.9, 0.9), wd=0, warmup=300, clip=5.0)` · `EMA 0.998`.",
+        "> **Strict Protocol Separation**: Table 1A reports **strict IEEE `fp32`** (`TF32=False, autocast=False`, official ECCV 22 centered mean pad, `FlopCounterMode` `conv/matmul MACs`, clean isolated-subprocess 4K VRAM & median ms). Table 1B archives the **legacy `bf16` reflect-pad Val50 screening** protocol consistently across all 16 gate cards. **Never mix Table 1A and Table 1B numbers.**",
+        "> **RNG Batch Caveat**: `Legacy (exp18–30)` runs initialized model weights before calling `seed_all(2026)` and used `persistent_workers=True`; `Repro (s=2026/d=2026)` runs (`exp35+`) call `seed_all(2026)` strictly before model instantiation with an independent deterministic `DataLoader` (`data_seed=2026`). Treat small cross-batch gaps as single-seed screening signals until multi-seed & same-RNG anchor validation.",
         "> **Long-Run Rule**: Kept strictly separate from the 15-ep gate; only architectures passing the gate advance to long training with fixed milestones at **Ep 30 / 60 / 100**.",
         "",
-        "## 1. Main Comparison Table (Sorted by Val50-4K PSNR)",
+        "## 1A. Strict IEEE `fp32` Paper-Grade Comparison (Sorted by UHDM Unseen-450 PSNR)",
         "",
-        "| Model | Params (M) | 4K MACs (T) | 4K fp32 ms / VRAM | ONNX FP16 | **Val50 PSNR ↑** | **SSIM ↑** | **LPIPS ↓** | `ui@18MP` chroma / FFT ↓ | `game@18MP` chroma / FFT ↓ | Card |",
+        "| Model | RNG Batch | Params (M) | Conv/MatMul MACs (T) | 4K VRAM Steady / Cold (`bench=T`, `F`) | 4K `fp32` ms (`T` / `F`) | **UHDM Unseen-450 (PSNR / SSIM / LPIPS)** | UHDM Full-500 PSNR | Val50 `fp32` PSNR | **FHDMi-2019 (PSNR / SSIM / LPIPS)** | **LCDMoiré-100 (PSNR / SSIM / LPIPS)** | Clean-ID-50 | Explosions (`end>1.4`) |",
+        "| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |",
+    ]
+
+    for r in strict_rows:
+        u = r["unseen450"]
+        f = r["fhdmi"]
+        l = r["lcd"]
+        v50_s = f"{r['val50_fp32_psnr']:.3f}" if r["val50_fp32_psnr"] is not None else "—"
+        f_s = f"{f['psnr']:.3f} / {f['ssim']:.4f} / {f['lpips']:.4f}" if f else "—"
+        l_s = f"{l['psnr']:.3f} / {l['ssim']:.4f} / {l['lpips']:.4f}" if l else "—"
+        cid_s = f"{r['clean_id']:.3f}" if r["clean_id"] is not None else "—"
+        vram_s = f"{r['vram_steady_T']:.2f}G / {r['vram_pre_T']:.2f}G (`F`: {r['vram_steady_F']:.2f}G)"
+        ms_s = f"{r['ms_T']:.1f} / {r['ms_F']:.1f}"
+        lines.append(
+            f"| **{r['name']}** | {r['rng_batch']} | {r['params_M']:.3f} | {r['macs_4k_T']:.3f} | "
+            f"{vram_s} | {ms_s} | "
+            f"**{u['psnr']:.3f}** / {u['ssim']:.4f} / {u['lpips']:.4f} | {r['full500_psnr']:.3f} | {v50_s} | "
+            f"{f_s} | {l_s} | {cid_s} | {r['explosions']} |"
+        )
+
+    lines += [
+        "",
+        "## 1B. Legacy 15-Ep Fast Screening Archive (All 16 Models — Consistent `bf16` Reflect-Pad Val50-4K)",
+        "",
+        "> **Note:** Every `Val50` score below uses the identical training-end `bf16` reflect-pad evaluation (`ep_logs[-1]['eval']`) so all 16 historical gate runs remain apples-to-apples comparable. For paper-grade `FlopCounterMode` MACs and isolated-subprocess 4K hardware benchmarks, use **Table 1A** above.",
+        "",
+        "| Model | Params (M) | Card 4K MACs (T) | 4K `fp32` ms / Steady VRAM | ONNX FP16 | **Val50 (`bf16`) PSNR ↑** | **SSIM ↑** | **LPIPS ↓** | `ui@18MP` chroma / FFT ↓ | `game@18MP` chroma / FFT ↓ | Card |",
         "| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |",
     ]
 
     for c in cards:
         v = c["val50_4k"]
         hw = c["hardware"]
-        sp = c["stripe_probe_18mp"]
-        u18 = sp["ui_02_02"]
-        g18 = sp["game_02_02"]
+        sp = c.get("stripe_probe_18mp") or {}
+        u18 = sp.get("ui_02_02")
+        g18 = sp.get("game_02_02")
+        u18_str = f"{u18['chroma_rms']:.3f} / {u18['fft_peak_ratio']:.1f}" if u18 else "—"
+        g18_str = f"{g18['chroma_rms']:.3f} / {g18['fft_peak_ratio']:.1f}" if g18 else "—"
         lines.append(
             f"| **{c['name']}** | {hw['params_M']:.2f} | {hw['macs_4k_T']:.3f} | "
             f"{hw['infer_4k_ms']} ms / {hw['vram_4k_GB']} GB | {hw['onnx_fp16']} | "
             f"**{v['psnr']:.3f} dB** | {v['ssim']:.4f} | {v['lpips']:.4f} | "
-            f"{u18['chroma_rms']:.3f} / {u18['fft_peak_ratio']:.1f} | "
-            f"{g18['chroma_rms']:.3f} / {g18['fft_peak_ratio']:.1f} | "
+            f"{u18_str} | {g18_str} | "
             f"[{c['id']}.json](cards/{c['id']}.json) |"
         )
 
     lines += [
         "",
-        "## 2. 5-Image Extreme Subpixel-Grid Forensic Table (`PSNR / SSIM / dx`)",
+        "## 2. 5-Image Extreme Subpixel-Grid Forensic Table (Legacy Screening Runs — `PSNR / SSIM / dx`)",
+        "",
+        "> Note: `exp35+` models (`v7.6`, `v8.3-Spatial`, `v8.3-A`, `v8.3-B`) replaced this 5-image subset with full 2,619-image strict IEEE `fp32` per-image CSVs (including `res_macro`, `res_mid`, `res_fine`, `dx_abs_err` on all 500 UHDM images) summarized in Table 1A.",
         "",
         "| Model | `0030` (`dx_in=0.183`) | `0070` (`dx_in=0.270`) | `0080` (`dx_in=0.253`) | `0110` (`dx_in=0.112`) | `0120` (`dx_in=0.023`) |",
         "| :--- | :---: | :---: | :---: | :---: | :---: |",
     ]
     for c in cards:
-        gf = c["grid_forensic_5img"]
+        gf = c.get("grid_forensic_5img") or {}
+        if not gf:
+            continue
         cols = []
         for fn in ("0030_moire.jpg", "0070_moire.jpg", "0080_moire.jpg", "0110_moire.jpg", "0120_moire.jpg"):
             r = gf.get(fn)
@@ -100,10 +231,15 @@ def rebuild_leaderboard() -> Path:
         ("pmrnet_v8_15ep", "`PMRNet-v8 (COLA-LSAN Physics Spectral Notch)` — `exp22_v8_specnotch_15ep`"),
         ("pmrnet_v81_15ep", "`PMRNet-v8.1 (SpecNotch v2: AFG-Head + Hybrid Context + Half VRAM)` — `exp24_v81_specnotch_15ep`"),
         ("pmrnet_v82_15ep", "`PMRNet-v8.2 (SpecNotch v3: Macro-COLA H/8..32 + H/16 6x6 + WB Anchor)` — `exp30_v82_specnotch_15ep`"),
+        ("pmrnet_v76_15ep", "`PMRNet-v7.6 (Repro Bounded-LKA g=6, Paper 1)` — `exp35_v76_bounded_lka_15ep`"),
+        ("pmrnet_v83s_15ep", "`PMRNet-v8.3-Spatial (Repro 0-COLA Control, Paper 2)` — `exp36_v83s_spatial_ctrl_15ep`"),
+        ("pmrnet_v83a_15ep", "`PMRNet-v8.3-A (Repro +5 Macro COLA, Paper 2 Core)` — `exp37_v83a_bounded_lka_15ep`"),
+        ("pmrnet_v83b_15ep", "`PMRNet-v8.3-B (Repro +7 H/4+Macro COLA, Paper 2)` — `exp38_v83b_h4cola_bounded_15ep`"),
+        ("mznet_m_15ep_repro", "`MZNet-M (Repro Deterministic Loader Anchor, seed=2026/data_seed=2026)` — *P1 approval pending*"),
     ]
     lines += [
         "",
-        "## 3. Backfill Queue (15-Ep Gate)",
+        "## 3. Gate Queue (15-Ep Standardized Protocol)",
         "",
     ]
     for cid, desc in queue:

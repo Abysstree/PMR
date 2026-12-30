@@ -55,6 +55,34 @@ class _LinearLKA(nn.Module):
         return out
 
 
+class _BoundedLinearLKA(nn.Module):
+    """Epoch-0 zero-calibration FP16-safe algebraic bounded-multiplier LKA.
+
+    Bounds ONLY the dimensionless spatial multiplier `attn` to `(-g, +g)` via:
+        a = attn.clamp(-256.0, 256.0)
+        s = a * (1.0 / g)
+        out = x * (a / sqrt(1.0 + s * s))
+    Leaves `out` amplitude completely uncapped (eliminating static-cap FHDMi SSIM loss),
+    uses pure ONNX ops (`Clip/Mul/Add/Sqrt/Div`, zero `Tanh/Erf`), prevents FP16 square
+    overflow (`(256/6)^2 = 1820.4 << 65504`), and stays O(a^3)-flat near zero.
+    """
+
+    def __init__(self, dim: int, bound_g: float = 6.0):
+        super().__init__()
+        self.conv0 = nn.Conv2d(dim, dim, kernel_size=5, padding=2, groups=dim, bias=True)
+        self.conv_spatial = nn.Conv2d(dim, dim, kernel_size=7, padding=9, dilation=3, groups=dim, bias=True)
+        self.conv1 = nn.Conv2d(dim, dim, kernel_size=1, bias=True)
+        self.bound_g = float(bound_g)
+        self._inv_g = 1.0 / float(bound_g)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        attn = self.conv1(self.conv_spatial(self.conv0(x)))
+        a = attn.clamp(-256.0, 256.0)
+        s = a * self._inv_g
+        attn_bound = a / torch.sqrt(1.0 + s * s)
+        return x * attn_bound
+
+
 class _NAFRefineBlock(nn.Module):
     """Pure ONNX-native NAFBlock (algebraic ChannelLayerNorm2d, standard mean SCA, beta/gamma=0)."""
 
@@ -1251,7 +1279,7 @@ class _HybridSpatialFFSC(nn.Module):
 
 
 class AAMSDABv5(nn.Module):
-    """PMRNet-v7.5 Core Block: exact v7.4 Solid-2D rainbow-killer mixer + ONNX-native Differentiable TLC SCA."""
+    """PMRNet-v7.5 / v7.6 Core Block: Solid-2D rainbow-killer mixer + ONNX-native Differentiable TLC SCA."""
 
     def __init__(
         self,
@@ -1262,6 +1290,7 @@ class AAMSDABv5(nn.Module):
         use_hybrid: bool = False,
         ds_sca: bool = True,
         init_glob_logit: float = -1.5,
+        bound_lka_g: float | None = None,
     ):
         super().__init__()
         dw_ch = c * 2
@@ -1287,7 +1316,7 @@ class AAMSDABv5(nn.Module):
             )
         else:
             self.sca = _FastLocalSCA(c, win_k=win_k, downsample=ds_sca)
-        self.lka = _LinearLKA(c)
+        self.lka = _BoundedLinearLKA(c, bound_g=bound_lka_g) if bound_lka_g is not None else _LinearLKA(c)
         self.conv3 = nn.Conv2d(c, c, kernel_size=1, bias=True)
 
         self.norm2 = ChannelLayerNorm2d(c, eps=1e-6)
@@ -1367,6 +1396,7 @@ class PMRNetV75(nn.Module):
         bot_k: int = 23,
         strip_ks: tuple[int, int, int, int] = (9, 15, 19, 21),
         win_ks: tuple[int, int, int, int] = (15, 15, 19, 23),
+        bound_lka_g: float | None = None,
     ):
         super().__init__()
         enc_dims = (width, width * 2, width * 4, width * 8)
@@ -1390,6 +1420,7 @@ class PMRNetV75(nn.Module):
                             use_hybrid=use_hyb,
                             ds_sca=(idx <= 1),
                             init_glob_logit=init_lg,
+                            bound_lka_g=bound_lka_g,
                         )
                         for _ in range(num)
                     ]
@@ -1431,6 +1462,7 @@ class PMRNetV75(nn.Module):
                             use_hybrid=use_hyb,
                             ds_sca=(idx >= 2),
                             init_glob_logit=init_lg,
+                            bound_lka_g=bound_lka_g,
                         )
                         for _ in range(num)
                     ]
@@ -1441,7 +1473,13 @@ class PMRNetV75(nn.Module):
         self.head_h4 = nn.Conv2d(enc_dims[2], 12, kernel_size=3, padding=1, bias=True)
         self.head_h2 = nn.Conv2d(enc_dims[1], 12, kernel_size=3, padding=1, bias=True)
         self.final_refine = AAMSDABv5(
-            width, strip_k=strip_ks[0], win_k=win_ks[0], use_d4=False, use_hybrid=False, ds_sca=True
+            width,
+            strip_k=strip_ks[0],
+            win_k=win_ks[0],
+            use_d4=False,
+            use_hybrid=False,
+            ds_sca=True,
+            bound_lka_g=bound_lka_g,
         )
         self.ending = nn.Conv2d(width, 12, kernel_size=3, padding=1, bias=True)
 
@@ -1496,6 +1534,7 @@ def build_pmrnet_v75(
     bot_k: int = 23,
     strip_ks: tuple[int, int, int, int] = (9, 15, 19, 21),
     win_ks: tuple[int, int, int, int] = (15, 15, 19, 23),
+    bound_lka_g: float | None = None,
 ) -> PMRNetV75:
     return PMRNetV75(
         width=width,
@@ -1505,4 +1544,28 @@ def build_pmrnet_v75(
         bot_k=bot_k,
         strip_ks=strip_ks,
         win_ks=win_ks,
+        bound_lka_g=bound_lka_g,
+    )
+
+
+def build_pmrnet_v76(
+    width: int = 32,
+    enc_blk_nums: tuple[int, int, int, int] = (2, 2, 4, 6),
+    dec_blk_nums: tuple[int, int, int, int] = (6, 4, 2, 2),
+    bot_blocks: int = 1,
+    bot_k: int = 23,
+    strip_ks: tuple[int, int, int, int] = (9, 15, 19, 21),
+    win_ks: tuple[int, int, int, int] = (15, 15, 19, 23),
+    bound_lka_g: float = 6.0,
+) -> PMRNetV75:
+    """PMRNet-v7.6: Strict single-variable upgrade over v7.5 (Epoch-0 _BoundedLinearLKA(g=6.0) only)."""
+    return PMRNetV75(
+        width=width,
+        enc_blk_nums=enc_blk_nums,
+        dec_blk_nums=dec_blk_nums,
+        bot_blocks=bot_blocks,
+        bot_k=bot_k,
+        strip_ks=strip_ks,
+        win_ks=win_ks,
+        bound_lka_g=bound_lka_g,
     )

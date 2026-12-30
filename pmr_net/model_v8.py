@@ -27,7 +27,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 from .model_v5 import ChannelLayerNorm2d
-from .model_v7 import _LinearLKA, _SimpleGate
+from .model_v7 import _BoundedLinearLKA, _LinearLKA, _SimpleGate
 
 
 def _build_cola_dct8_basis() -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
@@ -919,7 +919,7 @@ class HybridLocalGlobalSCAv2(nn.Module):
 
 
 class SpecSpatialBlockV3(nn.Module):
-    """PMRNet-v8.2 Spatial Block: Solid-2D KxK + Hole-Free 7x7 + Pure SimpleGate + H/8..H/16 Hybrid WB Anchor."""
+    """PMRNet-v8.2 / v8.3 Spatial Block: Solid-2D KxK + Hole-Free 7x7 + Pure SimpleGate + H/8..H/16 Hybrid WB Anchor."""
 
     def __init__(
         self,
@@ -930,6 +930,7 @@ class SpecSpatialBlockV3(nn.Module):
         ds_sca: bool = False,
         use_d4: bool = True,
         init_glob_logit: float = -1.5,
+        bound_lka_g: float | None = None,
     ):
         super().__init__()
         dw_ch = c * 2
@@ -955,7 +956,7 @@ class SpecSpatialBlockV3(nn.Module):
             )
         else:
             self.lsca = FastLocalWindowSCA(c, win_k=win_k, downsample=ds_sca)
-        self.lka = _LinearLKA(c)
+        self.lka = _BoundedLinearLKA(c, bound_g=bound_lka_g) if bound_lka_g is not None else _LinearLKA(c)
         self.conv3 = nn.Conv2d(c, c, kernel_size=1, bias=True)
 
         self.norm2 = ChannelLayerNorm2d(c, eps=1e-6)
@@ -1000,7 +1001,7 @@ class _HybridBottleneckV3(nn.Module):
         self.out_conv = nn.Conv2d(dim, dim, kernel_size=1, bias=True)
         self.beta1 = nn.Parameter(torch.zeros(1, dim, 1, 1))
 
-        self.lsan = COLALSANv3(dim, spec_ch=spec_ch)
+        self.lsan = COLALSANv3(dim, spec_ch=spec_ch) if spec_ch > 0 else nn.Identity()
 
         self.norm2 = ChannelLayerNorm2d(dim, eps=1e-6)
         self.conv4 = nn.Conv2d(dim, dim * 2, kernel_size=1, bias=True)
@@ -1041,6 +1042,8 @@ class PMRNetV82(nn.Module):
         strip_ks: tuple[int, int, int, int] = (9, 13, 17, 21),
         win_ks: tuple[int, int, int, int] = (15, 15, 19, 23),
         spec_chs: tuple[int, int, int, int] = (0, 0, 14, 24),
+        bot_spec_ch: int = 32,
+        bound_lka_g: float | None = None,
     ):
         super().__init__()
         enc_dims = (width, width * 2, width * 4, width * 8)
@@ -1062,6 +1065,7 @@ class PMRNetV82(nn.Module):
                     ds_sca=(idx <= 1),
                     use_d4=(idx >= 1),
                     init_glob_logit=init_lg,
+                    bound_lka_g=bound_lka_g,
                 )
                 for _ in range(num)
             ]
@@ -1071,7 +1075,7 @@ class PMRNetV82(nn.Module):
             self.downs.append(nn.Conv2d(c, c * 2, kernel_size=2, stride=2, bias=True))
 
         self.bot = nn.Sequential(
-            *[_HybridBottleneckV3(bot_dim, k_size=bot_k, win_k=23, spec_ch=32) for _ in range(bot_blocks)]
+            *[_HybridBottleneckV3(bot_dim, k_size=bot_k, win_k=23, spec_ch=bot_spec_ch) for _ in range(bot_blocks)]
         )
 
         self.ffscs = nn.ModuleList(
@@ -1105,6 +1109,7 @@ class PMRNetV82(nn.Module):
                     ds_sca=(idx >= 2),
                     use_d4=(idx <= 2),
                     init_glob_logit=init_lg,
+                    bound_lka_g=bound_lka_g,
                 )
                 for _ in range(num)
             ]
@@ -1116,7 +1121,13 @@ class PMRNetV82(nn.Module):
         self.head_h4 = nn.Conv2d(enc_dims[2], 12, kernel_size=3, padding=1, bias=True)
         self.head_h2 = nn.Conv2d(enc_dims[1], 12, kernel_size=3, padding=1, bias=True)
         self.final_refine = SpecSpatialBlockV3(
-            width, strip_k=strip_ks[0], win_k=win_ks[0], use_hybrid=False, ds_sca=True, use_d4=False
+            width,
+            strip_k=strip_ks[0],
+            win_k=win_ks[0],
+            use_hybrid=False,
+            ds_sca=True,
+            use_d4=False,
+            bound_lka_g=bound_lka_g,
         )
         self.ending = nn.Conv2d(width, 12, kernel_size=3, padding=1, bias=True)
 
@@ -1172,6 +1183,8 @@ def build_pmrnet_v82(
     strip_ks: tuple[int, int, int, int] = (9, 13, 17, 21),
     win_ks: tuple[int, int, int, int] = (15, 15, 19, 23),
     spec_chs: tuple[int, int, int, int] = (0, 0, 14, 24),
+    bot_spec_ch: int = 32,
+    bound_lka_g: float | None = None,
 ) -> PMRNetV82:
     return PMRNetV82(
         width=width,
@@ -1182,4 +1195,87 @@ def build_pmrnet_v82(
         strip_ks=strip_ks,
         win_ks=win_ks,
         spec_chs=spec_chs,
+        bot_spec_ch=bot_spec_ch,
+        bound_lka_g=bound_lka_g,
+    )
+
+
+def build_pmrnet_v83_spatial(
+    width: int = 32,
+    enc_blk_nums: tuple[int, int, int, int] = (2, 2, 3, 6),
+    dec_blk_nums: tuple[int, int, int, int] = (6, 3, 2, 2),
+    bot_blocks: int = 1,
+    bot_k: int = 23,
+    strip_ks: tuple[int, int, int, int] = (9, 13, 17, 21),
+    win_ks: tuple[int, int, int, int] = (15, 15, 19, 23),
+    spec_chs: tuple[int, int, int, int] = (0, 0, 0, 0),
+    bot_spec_ch: int = 0,
+    bound_lka_g: float = 6.0,
+) -> PMRNetV82:
+    """PMRNet-v8.3-Spatial: Strict zero-frequency control for v8.3-A/B (identical spatial backbone, 0 COLA-LSAN)."""
+    return PMRNetV82(
+        width=width,
+        enc_blk_nums=enc_blk_nums,
+        dec_blk_nums=dec_blk_nums,
+        bot_blocks=bot_blocks,
+        bot_k=bot_k,
+        strip_ks=strip_ks,
+        win_ks=win_ks,
+        spec_chs=spec_chs,
+        bot_spec_ch=bot_spec_ch,
+        bound_lka_g=bound_lka_g,
+    )
+
+
+def build_pmrnet_v83a(
+    width: int = 32,
+    enc_blk_nums: tuple[int, int, int, int] = (2, 2, 3, 6),
+    dec_blk_nums: tuple[int, int, int, int] = (6, 3, 2, 2),
+    bot_blocks: int = 1,
+    bot_k: int = 23,
+    strip_ks: tuple[int, int, int, int] = (9, 13, 17, 21),
+    win_ks: tuple[int, int, int, int] = (15, 15, 19, 23),
+    spec_chs: tuple[int, int, int, int] = (0, 0, 14, 24),
+    bot_spec_ch: int = 32,
+    bound_lka_g: float = 6.0,
+) -> PMRNetV82:
+    """PMRNet-v8.3-A: Strict single-variable upgrade over v8.2 (Epoch-0 _BoundedLinearLKA(g=6.0) only)."""
+    return PMRNetV82(
+        width=width,
+        enc_blk_nums=enc_blk_nums,
+        dec_blk_nums=dec_blk_nums,
+        bot_blocks=bot_blocks,
+        bot_k=bot_k,
+        strip_ks=strip_ks,
+        win_ks=win_ks,
+        spec_chs=spec_chs,
+        bot_spec_ch=bot_spec_ch,
+        bound_lka_g=bound_lka_g,
+    )
+
+
+def build_pmrnet_v83b(
+    width: int = 32,
+    enc_blk_nums: tuple[int, int, int, int] = (2, 2, 3, 6),
+    dec_blk_nums: tuple[int, int, int, int] = (6, 3, 2, 2),
+    bot_blocks: int = 1,
+    bot_k: int = 23,
+    strip_ks: tuple[int, int, int, int] = (9, 13, 17, 21),
+    win_ks: tuple[int, int, int, int] = (15, 15, 19, 23),
+    spec_chs: tuple[int, int, int, int] = (0, 8, 14, 24),
+    bot_spec_ch: int = 32,
+    bound_lka_g: float = 6.0,
+) -> PMRNetV82:
+    """PMRNet-v8.3-B: Strict single-variable upgrade over v8.3-A (restores H/4 COLALSANv3 spec_ch=8)."""
+    return PMRNetV82(
+        width=width,
+        enc_blk_nums=enc_blk_nums,
+        dec_blk_nums=dec_blk_nums,
+        bot_blocks=bot_blocks,
+        bot_k=bot_k,
+        strip_ks=strip_ks,
+        win_ks=win_ks,
+        spec_chs=spec_chs,
+        bot_spec_ch=bot_spec_ch,
+        bound_lka_g=bound_lka_g,
     )

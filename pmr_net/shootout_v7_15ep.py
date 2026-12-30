@@ -143,6 +143,13 @@ def eval_val50(eval_model: torch.nn.Module, is_mz: bool, val50_pairs: list[tuple
     }
 
 
+def _seed_worker(_worker_id: int):
+    """Deterministically seed Python `random` and NumPy inside each DataLoader worker."""
+    worker_seed = torch.initial_seed() % (2**32)
+    np.random.seed(worker_seed)
+    random.seed(worker_seed)
+
+
 def train_15ep(
     name: str,
     model: torch.nn.Module,
@@ -158,14 +165,31 @@ def train_15ep(
     pause_file: Path | None = None,
     save_every_epoch: bool = True,
     milestone_epochs: tuple[int, ...] = (),
+    data_seed: int = 2026,
+    deterministic_loader: bool = False,
 ) -> tuple[torch.nn.Module, dict]:
-    seed_all(2026)
+    seed_all(data_seed)
     model = model.to(device).train()
     ema = ModelEMA(model, decay=0.998)
     n_params = sum(p.numel() for p in model.parameters()) / 1e6
 
     ds = OfficialUHDMCropNoAug(train_pairs, crop_size=768)
-    loader = DataLoader(ds, batch_size=2, shuffle=True, num_workers=8, pin_memory=True, drop_last=True, persistent_workers=True)
+    loader_gen = torch.Generator()
+    loader_gen.manual_seed(data_seed)
+    if deterministic_loader:
+        loader = DataLoader(
+            ds,
+            batch_size=2,
+            shuffle=True,
+            num_workers=8,
+            pin_memory=True,
+            drop_last=True,
+            persistent_workers=False,
+            worker_init_fn=_seed_worker,
+            generator=loader_gen,
+        )
+    else:
+        loader = DataLoader(ds, batch_size=2, shuffle=True, num_workers=8, pin_memory=True, drop_last=True, persistent_workers=True)
 
     # Exact MZNet optimizer family: Adam(betas=(0.9, 0.9), wd=0.0, clip=5.0)
     opt = torch.optim.Adam(model.parameters(), lr=lr, betas=(0.9, 0.9), weight_decay=0.0)
@@ -203,6 +227,8 @@ def train_15ep(
             torch.set_rng_state(rck["rng_torch"])
             if torch.cuda.is_available() and "rng_cuda" in rck:
                 torch.cuda.set_rng_state_all(rck["rng_cuda"])
+        if "loader_gen_state" in rck:
+            loader_gen.set_state(rck["loader_gen_state"])
         print(
             f"[Resume] Loaded {resume_path.name} -> continuing at Ep {start_ep:02d}/{epochs} "
             f"(step={step}/{total_steps}, prior_wall={prior_wall_s:.0f}s)",
@@ -305,6 +331,7 @@ def train_15ep(
                     "rng_np": np.random.get_state(),
                     "rng_torch": torch.get_rng_state(),
                     "rng_cuda": torch.cuda.get_rng_state_all() if torch.cuda.is_available() else [],
+                    "loader_gen_state": loader_gen.get_state(),
                 },
                 resume_path,
             )

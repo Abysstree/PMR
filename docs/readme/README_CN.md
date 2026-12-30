@@ -6,14 +6,14 @@
 
 在本地 GPU 或 CPU 上一键消除 **18MP 单反屏摄照片** 与 **1080p/4K 手机屏摄游戏视频** 中的彩虹摩尔纹、LCD 像素点阵与反光灰雾。
 
-[下载 PMR Studio v0.2.0](https://github.com/Abysstree/PMR/releases/tag/v0.2.0) · [视觉效果对比](#1-视觉效果对比公开基准--18mp-跨设备实拍) · [网络架构演进（`v3–v8`）](#2-pmrnet-网络架构演进v3v4--v72--v8) · [15 轮闸门总榜与测速](#3-定量基准15-轮标准闸门总榜与部署测速) · [快速上手](#5-快速上手)
+[下载 PMR Studio v0.3.0](https://github.com/Abysstree/PMR/releases/tag/v0.3.0) · [视觉效果对比](#1-视觉效果对比公开基准--18mp-跨设备实拍) · [网络架构演进（`v3–v8`）](#2-pmrnet-网络架构演进v3v4--v72--v8) · [定量基准与审计](#3-定量基准论文级铁证审计与部署测速) · [快速上手](#5-快速上手)
 
 <p>
   <a href="../../README.md">🇬🇧 English</a> · <strong>🇨🇳 简体中文</strong>
 </p>
 
 <p>
-  <a href="https://github.com/Abysstree/PMR/releases/tag/v0.2.0"><img src="https://img.shields.io/badge/release-v0.2.0-3b82f6?style=flat-square" alt="Release v0.2.0"></a>
+  <a href="https://github.com/Abysstree/PMR/releases/tag/v0.3.0"><img src="https://img.shields.io/badge/release-v0.3.0-3b82f6?style=flat-square" alt="Release v0.3.0"></a>
   <img src="https://img.shields.io/badge/platform-Windows%20DX12%20%7C%20Linux%20CUDA-0f172a?style=flat-square" alt="Platform">
   <img src="https://img.shields.io/badge/runtime-DirectML%20%7C%20TensorRT%20FP16%20%7C%20CPU-10b981?style=flat-square" alt="Runtime">
   <a href="../../baselines/UHDM/LICENSE.md"><img src="https://img.shields.io/badge/license-Apache--2.0-64748b?style=flat-square" alt="License"></a>
@@ -33,14 +33,17 @@
 
 ---
 
-## PMR Studio v0.2.0 — Windows 独立桌面端软件
+## PMR Studio v0.3.0 — Windows 独立桌面端软件
 
-无需配置 Python、CUDA 或命令行。前往 GitHub Releases 下载便携包 [`PMRStudio-v0.2.0-win64.zip`](https://github.com/Abysstree/PMR/releases/tag/v0.2.0)，解压后双击 `PMRStudio.exe` 即可在 **任意 NVIDIA / AMD / Intel DX12 显卡** 上本地离线运行（无独显时自动平滑回退至 FP16 CPU）。
+无需配置 Python、CUDA 或命令行。前往 GitHub Releases 下载便携包 [`PMRStudio-v0.3.0-win64.zip`](https://github.com/Abysstree/PMR/releases/tag/v0.3.0)（`188.2 MB`），解压后双击 `PMRStudio.exe` 即可在 **任意 NVIDIA / AMD / Intel DX12 显卡** 上本地离线运行（无独显时自动平滑回退至 FP16 CPU）。
 
-![PMR Studio v0.2.0 图片处理界面](../../assets/showcase/pmr_studio_v02_photo.png)
+![PMR Studio 图片处理界面](../../assets/showcase/pmr_studio_v02_photo.png)
 
-- **内置自研双神经网络引擎**：支持在 **`清透 v3`（`PMRNet v3`）**（游戏屏摄与日常照片清透去纹）与 **`原色 v4`（`ID-PMRNet v4`）**（光照解耦，文档零白晕、星空不压暗、无纹图高保真）之间实时切换*（新一代 `v7.2 / v8` 原生 DirectML FP16 ONNX 引擎计划在 `v0.3` 实装）*。
-- **默认 `1.0×` 无压缩原图 + 18MP 自动无损拼块**：默认严格保持原图分辨率处理（`0.75×` / `0.65×` 仅作粗像素点阵手动可选项）；超过 `2560 px` 的单反高像素原图自动走 `2048 px` 羽化重叠拼块（`overlap=128`），8 GB 显存安全。
+- **内置三套自研 DirectML FP16 神经网络引擎（`v8.2` 双版本 + `v4` 原色）**：
+  - **`v8.2 防爆 Ep 100`（默认主力，`24.16 MB`）**：LKA-only `C¹ Soft-Knee` 防爆长训权重（内置 `±16384` FP16 防 NaN 保护），UHDM-500 `22.79 dB` / 未见 FHDMi-2019 `20.66 dB`，全三库 **`0 / 2,619` 零彩噪爆炸**。
+  - **`v8.2 原版 Ep 100`（备用引擎，`24.03 MB`）**：原版无改动 100 轮权重（UHDM-500 `22.80 dB`），DirectML 推理略快。
+  - **`v4 原色 ID-PMRNet`（原色保真选项，`11.85 MB`）**：光照解耦引擎，面向极限文档零白晕与银河星空完整星点保留。
+- **默认 `1.0×` 无压缩原图 + 18MP 自动无损拼块 + 小图 COLA 保护**：默认严格保持原图分辨率处理（`0.75×` / `0.65×` 仅作粗像素点阵手动可选项）；超过 `2560 px` 的单反高像素原图自动走 `2048 px` 羽化重叠拼块（`overlap=128`），小于 `256 px` 的局部裁片自动反射补齐以保护 `COLA-LSAN`。
 - **录屏质感增强与手动调色**：支持实时拖拽前后分屏对比、1:1 像素细节放大、显示器四角透视拉平，内置 **曝光 / 对比度 / 色温 / 去反光黑位 / FidelityFX CAS 锐化 / 色彩鲜活度** 滑块以及 4 套一键风格滤镜（**标准**、**电竞通透**、零白晕 **文档洁白**、**柔和胶片**）。
 - **硬解硬编视频去摩尔纹**：内置便携版 FFmpeg（自动优先 `NVENC H.264` 硬件编码，无 N 卡自动切 `libx264`）、运动门控时域稳像、保留原帧率与原音轨，可选同步导出左右对比视频。
 - **无边框 Win11 氛围玻璃界面**：内置 4 套主题（默认 **暮海蓝调**、**暮夜流光**、**雾灰素雅**、**冰透毛玻璃**）。
@@ -97,7 +100,7 @@
 
 ### B. 新一代纯空间高效 5 级主干（`PMRNet-v7.1` → **`PMRNet-v7.5`**，`pmr_net/model_v7.py`）
 面向工程部署的纯空间路线（零 DCT 频域算子），以不到一半稳态显存与原生 DirectML ONNX 支持作为 2025 SOTA **`MZNet-M`（`12.61M / 0.735T`，`9.26 GB` 稳态 4K 显存、非 ONNX `cumsum` TLC）** 的高效替代方案：
-- **双向最优序因式分解跳跃连接（`Optimal-Order FactorizedFFSC`）**：上采样支路先降维投影再放大、下采样支路先缩小再升维，与 MZNet 480 通道稠密 `FFSC` 数学恒等，经统一硬件会话双模式（`cudnn.benchmark=True/False`）实锤将 **4K 稳态分配显存降低 `-56.8%`（`9.26 GB → 4.00 GB`，预留显存 `11.59–11.74 GB → 4.90–5.28 GB`）**。
+- **双向最优序因式分解跳跃连接（`Optimal-Order FactorizedFFSC`）**：上采样支路先降维投影再放大、下采样支路先缩小再升维，与 MZNet 480 通道稠密 `FFSC` 数学严格无损等价（`140.84 dB`）。独立子进程显存归因实测证实：仅将此算子无损插入未改动官方 `MZNet-M`，即可把 4K `fp32` 稳态显存压降 **`-65.2%`（`9.26 GB → 3.22 GB`，预留 `11.56 → 3.86 GB`）**；`PMRNet-v7.5` 稳态为 **`4.00 GB`（较原版 `MZNet-M` 降 `-56.8%`）**，额外 `+0.78 GB` 用于换取实心 2D / Diff-TLC 画质提升与原生 ONNX 部署。
 - **零空洞实心 2D 条带 `AAMSDABv5` + 完整 `23×23` 瓶颈**：融合固定 4 通道跨色度 `3×3`、零空洞 `7×7` 各向同性（`5×5 + d=3`）与顺序实心 2D 大核（`id + 1×K + K×1 + K×K`），配合 `0.001M` `AFG-Head` 阻断 1-px LCD 像素格漏纹。
 - **ONNX 原生可微局域-混合注意力（`PMRNet-v7.5`，`12.41M / 0.721T` 卷积/矩阵乘 MACs / `4.00 GB` 稳态显存）**：以 `0.5×` 平滑包络 `_FastLocalSCA (H/2, H/4)` + 有界 `_HybridSpatialSCA (H/8..H/32)` 取代不可导出端侧的 `cumsum` TLC 与 `v7.4` 全局 `SCA`——在纯 IEEE `fp32` 全量测试中拿下 **15 轮 UHDM Full-500 / Unseen-450 PSNR 第一（`21.341 / 21.268 dB`）**、**`p < 10⁻⁶⁴` SSIM 与 `p < 10⁻¹¹` LPIPS 显著胜出**，并在官方 FHDMi-2019（`+0.279 dB`）与 LCDMoiré-100（`+0.783 dB`）上统计显著超越 `MZNet-M`，原生 DirectML FP16 ONNX 仅 **`24.28 MB`**（26 算子，零 `Tanh/Erf/CumSum`）。
 
@@ -201,7 +204,7 @@
 
 ### 方式一：直接下载 Windows 桌面端（普通用户推荐）
 
-前往 [GitHub Releases v0.2.0](https://github.com/Abysstree/PMR/releases/tag/v0.2.0) 下载 `PMRStudio-v0.2.0-win64.zip`，解压后直接运行 `PMRStudio.exe`。
+前往 [GitHub Releases v0.3.0](https://github.com/Abysstree/PMR/releases/tag/v0.3.0) 下载 `PMRStudio-v0.3.0-win64.zip`，解压后直接运行 `PMRStudio.exe`。
 
 ### 方式二：科研训练与命令行推理
 
@@ -250,8 +253,8 @@ python deploy/build_trt.py --onnx outputs/deploy/esdnet_base.onnx --precision fp
 PMR/
 ├── README.md                     # 英文主页
 ├── docs/readme/README_CN.md      # 简体中文 README
-├── desktop_app/                  # PMR Studio v0.2.0（pywebview 无边框前端、DirectML 引擎、PyInstaller 打包）
-├── pmr_net/                      # PMRNet v3/v4、v6.1、v7–v7.3、v8.0/v8.1（COLA-LSAN + AFG-Head）、15 轮闸门与评测套件
+├── desktop_app/                  # PMR Studio v0.3.0（pywebview 无边框前端、三套 DirectML FP16 引擎、PyInstaller 打包）
+├── pmr_net/                      # PMRNet v3/v4、v6.1、v7–v7.6、v8.0–v8.3（COLA-LSAN + AFG-Head + Bounded-LKA）、15 轮闸门与审计套件
 ├── deploy/                       # 动态 ONNX 导出、TensorRT 10.x 构建、零拷贝 IO-Binding 与 7 后端测速
 ├── baselines/UHDM/               # 上游 ECCV 2022 ESDNet 基线、现代化推理 CLI 与 physics_ops.py
 ├── scripts/                      # 择优展示图生成、细节拼图、扫线 GIF 与离线 HTML 画廊脚本
