@@ -97,6 +97,21 @@ ARCH_SPECS: dict[str, dict] = {
         },
         "builder": build_pmrnet_v76,
     },
+    "v76_g12": {
+        "prefix": "pmrnet_v76_g12",
+        "card_id": "pmrnet_v76_g12_15ep",
+        "card_name": "PMRNet-v7.6-g12 (Pure-Spatial Bounded-LKA g=12)",
+        "short_label": "PMRNet-v7.6-g12",
+        "exp_rel": "experiments/exp42_v76_g12_15ep",
+        "cfg": {
+            "enc_blk_nums": (2, 2, 4, 6),
+            "dec_blk_nums": (6, 4, 2, 2),
+            "strip_ks": (9, 15, 19, 21),  # Bit-identical to v7.5-Repro & v7.6; ONLY g: 6 -> 12
+            "win_ks": (15, 15, 19, 23),
+            "bound_lka_g": 12.0,
+        },
+        "builder": build_pmrnet_v76,
+    },
     "v83s": {
         "prefix": "pmrnet_v83s",
         "card_id": "pmrnet_v83s_15ep",
@@ -511,8 +526,8 @@ def run_preflight(arches: list[str], device: torch.device, save_onnx_dir: Path |
         if k == "v75_repro":
             assert hw["params_exact"] == p_v75, f"v75_repro params {hw['params_exact']} != v75 {p_v75}"
             assert hw["n_bounded_lka"] == 0 and hw["n_unbounded_lka"] == 29 and hw["n_cola_v3"] == 0
-        elif k == "v76":
-            assert hw["params_exact"] == p_v75, f"v76 params {hw['params_exact']} != v75 {p_v75}"
+        elif k in ("v76", "v76_g12"):
+            assert hw["params_exact"] == p_v75, f"{k} params {hw['params_exact']} != v75 {p_v75}"
             assert hw["n_bounded_lka"] == 29 and hw["n_unbounded_lka"] == 0 and hw["n_cola_v3"] == 0
         elif k == "v83s":
             assert hw["params_exact"] < p_v82, f"v83s params {hw['params_exact']} should be < v82 {p_v82}"
@@ -525,7 +540,8 @@ def run_preflight(arches: list[str], device: torch.device, save_onnx_dir: Path |
         assert not hw["onnx_fp16"]["forbidden_ops"], f"Forbidden ONNX ops: {hw['onnx_fp16']['forbidden_ops']}"
         assert hw["fp16_stress"]["lka_ext_finite"] and hw["fp16_stress"]["attn_bound_finite"] and hw["fp16_stress"]["full_ext_finite"], f"FP16 stress failed: {hw['fp16_stress']}"
         if hw["n_bounded_lka"] > 0:
-            assert hw["fp16_stress"]["attn_bound_max_abs"] <= 6.0001
+            expected_g = float(ARCH_SPECS[k]["cfg"].get("bound_lka_g", 6.0))
+            assert hw["fp16_stress"]["attn_bound_max_abs"] <= expected_g + 1e-4
 
         smoke = _train_smoke_2steps(k, device)
         assert smoke["all_finite"] and smoke["n_lka_with_nonzero_grad"] == (hw["n_bounded_lka"] + hw["n_unbounded_lka"])
@@ -783,8 +799,8 @@ def evaluate_arch_strict(arch_key: str, device: torch.device, seed_suffix: str =
                     str(exp39_dir / f"per_image_lcdmoire_val_100_{aid}.csv"),
                 )
             )
-    # Also compare intra-ablation pairs (v75_repro, v76, v83s, v83a) whenever their CSVs already exist
-    for prev_k in ("v75_repro", "v76", "v83s", "v83a"):
+    # Also compare intra-ablation pairs (v75_repro, v76, v76_g12, v83s, v83a) whenever their CSVs already exist
+    for prev_k in ("v75_repro", "v76", "v76_g12", "v83s", "v83a"):
         if prev_k == arch_key:
             continue
         psp = ARCH_SPECS[prev_k]

@@ -50,6 +50,7 @@ CSV_SOURCES = [
     ("exp38_v83b_h4cola_bounded_15ep", "pmrnet_v83b_15ep"),
     ("exp39_mznet_m_repro_15ep", "mznet_m_repro_15ep_notlc"),
     ("exp40_v75_repro_15ep", "pmrnet_v75_repro_15ep"),
+    ("exp42_v76_g12_15ep", "pmrnet_v76_g12_15ep"),
 ]
 
 # Extra symmetric sources from exp33 for legacy unbounded v7.5 / v8.2 (fixes selection asymmetry)
@@ -167,6 +168,7 @@ def _load_model(mid: str, device: torch.device):
         "v75_repro": (build_pmrnet_v75, CKPT_DIR / "pmrnet_v75_repro_15ep.pth"),
         "v82": (build_pmrnet_v82, CKPT_DIR / "pmrnet_v82_15ep.pth"),
         "v76": (build_pmrnet_v76, CKPT_DIR / "pmrnet_v76_15ep.pth"),
+        "v76_g12": (build_pmrnet_v76, CKPT_DIR / "pmrnet_v76_g12_15ep.pth"),
         "v83s": (build_pmrnet_v83_spatial, CKPT_DIR / "pmrnet_v83s_15ep.pth"),
         "v83a": (build_pmrnet_v83a, CKPT_DIR / "pmrnet_v83a_15ep.pth"),
         "v83b": (build_pmrnet_v83b, CKPT_DIR / "pmrnet_v83b_15ep.pth"),
@@ -203,7 +205,9 @@ def main():
         "models": {},
     }
 
-    for mid in ("mznet_repro", "v75", "v75_repro", "v82", "v76", "v83s", "v83a", "v83b"):
+    for mid in ("mznet_repro", "v75", "v75_repro", "v82", "v76", "v76_g12", "v83s", "v83a", "v83b"):
+        if mid == "v76_g12" and not (CKPT_DIR / "pmrnet_v76_g12_15ep.pth").is_file():
+            continue
         m, is_mz = _load_model(mid, device)
         layer_stats: dict[str, dict] = {}
         handles = []
