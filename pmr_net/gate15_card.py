@@ -147,7 +147,7 @@ def rebuild_leaderboard() -> Path:
         "# 15-Epoch Standardized Gate Leaderboard (UHDM 4K)",
         "",
         "> **Fixed Gate Protocol**: `15 epochs (33,750 steps, BS=2)` · `768x768` official UHDM (no rot90/flip) · Official `1.0*(L1 + VGG224_relu3_3)` on `(out1, out2, out3)` · `Adam(4e-4 -> 1e-5 Cosine, betas=(0.9, 0.9), wd=0, warmup=300, clip=5.0)` · `EMA 0.998`.",
-        "> **Strict Protocol Separation**: Table 1A reports **strict IEEE `fp32`** (`TF32=False, autocast=False`, official ECCV 22 centered mean pad, `FlopCounterMode` `conv/matmul MACs`, clean isolated-subprocess 4K VRAM & median ms). Table 1B archives the **legacy `bf16` reflect-pad Val50 screening** protocol consistently across all 16 gate cards. **Never mix Table 1A and Table 1B numbers.**",
+        f"> **Strict Protocol Separation**: Table 1A reports **strict IEEE `fp32`** (`TF32=False, autocast=False`, official ECCV 22 centered mean pad, `FlopCounterMode` `conv/matmul MACs`, clean isolated-subprocess 4K VRAM & median ms). Table 1B archives the **legacy `bf16` reflect-pad Val50 screening** protocol consistently across all {len(cards)} gate cards. **Never mix Table 1A and Table 1B numbers.**",
         "> **RNG Batch Caveat**: `Legacy (exp18–30)` runs initialized model weights before calling `seed_all(2026)` and used `persistent_workers=True`; `Repro (s=2026/d=2026)` runs (`exp35+`) call `seed_all(2026)` strictly before model instantiation with an independent deterministic `DataLoader` (`data_seed=2026`). Treat small cross-batch gaps as single-seed screening signals until multi-seed & same-RNG anchor validation.",
         "> **Long-Run Rule**: Kept strictly separate from the 15-ep gate; only architectures passing the gate advance to long training with fixed milestones at **Ep 30 / 60 / 100**.",
         "",
@@ -176,9 +176,9 @@ def rebuild_leaderboard() -> Path:
 
     lines += [
         "",
-        "## 1B. Legacy 15-Ep Fast Screening Archive (All 16 Models — Consistent `bf16` Reflect-Pad Val50-4K)",
+        f"## 1B. Legacy 15-Ep Fast Screening Archive (All {len(cards)} Models — Consistent `bf16` Reflect-Pad Val50-4K)",
         "",
-        "> **Note:** Every `Val50` score below uses the identical training-end `bf16` reflect-pad evaluation (`ep_logs[-1]['eval']`) so all 16 historical gate runs remain apples-to-apples comparable. For paper-grade `FlopCounterMode` MACs and isolated-subprocess 4K hardware benchmarks, use **Table 1A** above.",
+        f"> **Note:** Every `Val50` score below uses the identical training-end `bf16` reflect-pad evaluation (`ep_logs[-1]['eval']`) so all {len(cards)} historical gate runs remain apples-to-apples comparable. For paper-grade `FlopCounterMode` MACs and isolated-subprocess 4K hardware benchmarks, use **Table 1A** above.",
         "",
         "| Model | Params (M) | Card 4K MACs (T) | 4K `fp32` ms / Steady VRAM | ONNX FP16 | **Val50 (`bf16`) PSNR ↑** | **SSIM ↑** | **LPIPS ↓** | `ui@18MP` chroma / FFT ↓ | `game@18MP` chroma / FFT ↓ | Card |",
         "| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |",
@@ -235,7 +235,7 @@ def rebuild_leaderboard() -> Path:
         ("pmrnet_v83s_15ep", "`PMRNet-v8.3-Spatial (Repro 0-COLA Control, Paper 2)` — `exp36_v83s_spatial_ctrl_15ep`"),
         ("pmrnet_v83a_15ep", "`PMRNet-v8.3-A (Repro +5 Macro COLA, Paper 2 Core)` — `exp37_v83a_bounded_lka_15ep`"),
         ("pmrnet_v83b_15ep", "`PMRNet-v8.3-B (Repro +7 H/4+Macro COLA, Paper 2)` — `exp38_v83b_h4cola_bounded_15ep`"),
-        ("mznet_m_15ep_repro", "`MZNet-M (Repro Deterministic Loader Anchor, seed=2026/data_seed=2026)` — *P1 approval pending*"),
+        ("mznet_m_15ep_repro", "`MZNet-M (Repro Deterministic Loader Anchor, seed=2026/data_seed=2026)` — `exp39_mznet_m_repro_15ep`"),
     ]
     lines += [
         "",
