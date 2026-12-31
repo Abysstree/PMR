@@ -1,14 +1,22 @@
-"""Layer-wise LKA / SCA / Input-Amplitude Activation Probe (15ep Checkpoints, Zero Training).
+"""Full-Coverage Layer-wise LKA / SCA / Branch-Input Activation Probe (7 Models @ 15ep, Zero Training).
 
-Diagnoses the auditor's P0 numerical-stability warning:
-  - Why did `|raw_attn| > 6` trigger on 100% of images at 15ep (and hit `342.8 > 256`)?
-  - Which exact layers push `max_lka` to `1,705` and unbounded `max_sca` to `1,755`?
-  - How do bounded models (`v7.6`, `v8.3-Spatial`, `v8.3-A`, `v8.3-B`) compare per-layer against
-    unbounded `v7.5` and `v8.2` (15ep) on identical peak-triggering images?
+Automatically harvests from the saved exp35-39 strict fp32 CSVs:
+  - ALL images with `raw_attn_max > 256` (100% coverage, zero blind spots)
+  - Top-3 `all_sca_max` and Top-2 `all_lka_max` images per model across UHDM / FHDMi / LCDMoire
+  - Fixed stress anchors (`uhdm_0135`, `fhdmi_09852`, `lcd_000023`, `lcd_000096`)
+
+Records apples-to-apples separated quantities across ALL 7 models (including `mznet_repro`):
+  - LKA: `max_in` (multi-scale branch product `x1*x2`), `max_out`, `max_raw_attn` (conv1),
+         `max_frac_gt6`, `max_frac_gt10`, `max_frac_gt12`, `max_frac_gt256`,
+         with separate `peak_img_out`, `peak_img_in`, `peak_img_raw_attn`!
+  - SCA/LSCA: `max_in`, `max_w` (dimensionless channel multiplier BEFORE `x * w`),
+         `max_out` (post-multiply `x * w`, apples-to-apples for BOTH PMRNet and MZNet!),
+         with separate `peak_img_out`, `peak_img_w`, `peak_img_in`!
 """
 
 from __future__ import annotations
 
+import csv
 import json
 import sys
 from pathlib import Path
@@ -22,53 +30,128 @@ _SCRIPT_DIR = str(Path(__file__).resolve().parent)
 sys.path = [p for p in sys.path if p != _SCRIPT_DIR]
 sys.path.insert(0, str(REPO_ROOT))
 
+from pmr_net.audit_rigorous_paper import _load_mznet  # noqa: E402
 from pmr_net.eval_official_uhdm import _pad_official  # noqa: E402
 from pmr_net.model_v7 import _BoundedLinearLKA, _LinearLKA, build_pmrnet_v75, build_pmrnet_v76  # noqa: E402
 from pmr_net.model_v8 import build_pmrnet_v82, build_pmrnet_v83_spatial, build_pmrnet_v83a, build_pmrnet_v83b  # noqa: E402
 
 CKPT_DIR = REPO_ROOT / "outputs" / "shootout_v7_15ep"
-OUT_JSON = Path("/mnt/d/abyss/Projects/PMoireR/experiments/exp35_v76_v83_preflight/layer_activation_probe_15ep.json")
+EXP_ROOT = Path("/mnt/d/abyss/Projects/PMoireR/experiments")
+OUT_JSON = EXP_ROOT / "exp35_v76_v83_preflight" / "layer_activation_probe_15ep.json"
 
 UHDM_TEST = Path("/home/abyss/datasets/uhdm_data/extracted/test/test")
-FHDMI_TEST = Path("/home/abyss/datasets/fhdmi_data/official_test/target")
 FHDMI_SRC = Path("/home/abyss/datasets/fhdmi_data/official_test/source")
 LCD_VAL = Path("/home/abyss/datasets/lcdmoire")
 
-PROBE_IMAGES = [
-    ("uhdm_0234", UHDM_TEST / "0234_moire.jpg"),
-    ("uhdm_0152", UHDM_TEST / "0152_moire.jpg"),
-    ("uhdm_0057", UHDM_TEST / "0057_moire.jpg"),
-    ("uhdm_0023", UHDM_TEST / "0023_moire.jpg"),
-    ("uhdm_0135", UHDM_TEST / "0135_moire.jpg"),
-    ("fhdmi_12165", FHDMI_SRC / "src_12165.png"),
-    ("fhdmi_08852", FHDMI_SRC / "src_08852.png"),
-    ("fhdmi_08373", FHDMI_SRC / "src_08373.png"),
-    ("fhdmi_09852", FHDMI_SRC / "src_09852.png"),
-    ("lcd_000023", LCD_VAL / "val" / "moire" / "000023.png"),
-    ("lcd_000096", LCD_VAL / "val" / "moire" / "000096.png"),
+CSV_SOURCES = [
+    ("exp35_v76_bounded_lka_15ep", "pmrnet_v76_15ep"),
+    ("exp36_v83s_spatial_ctrl_15ep", "pmrnet_v83s_15ep"),
+    ("exp37_v83a_bounded_lka_15ep", "pmrnet_v83a_15ep"),
+    ("exp38_v83b_h4cola_bounded_15ep", "pmrnet_v83b_15ep"),
+    ("exp39_mznet_m_repro_15ep", "mznet_m_repro_15ep_notlc"),
 ]
 
-MODELS = [
-    ("v75", build_pmrnet_v75, CKPT_DIR / "pmrnet_v75_15ep.pth"),
-    ("v82", build_pmrnet_v82, CKPT_DIR / "pmrnet_v82_15ep.pth"),
-    ("v76", build_pmrnet_v76, CKPT_DIR / "pmrnet_v76_15ep.pth"),
-    ("v83s", build_pmrnet_v83_spatial, CKPT_DIR / "pmrnet_v83s_15ep.pth"),
-    ("v83a", build_pmrnet_v83a, CKPT_DIR / "pmrnet_v83a_15ep.pth"),
-    ("v83b", build_pmrnet_v83b, CKPT_DIR / "pmrnet_v83b_15ep.pth"),
+FIXED_ANCHORS = [
+    ("uhdm", "0135_moire.jpg"),
+    ("fhdmi", "src_09852.png"),
+    ("lcd", "000023.png"),
+    ("lcd", "000096.png"),
 ]
 
 
-def _resolve_existing(p: Path) -> Path | None:
-    if p.is_file():
-        return p
-    # Fallback search for LCDMoire / FHDMi directory structure
-    stem = p.name
-    for root in (LCD_VAL, Path("/home/abyss/datasets/fhdmi_data/official_test"), UHDM_TEST):
-        if root.is_dir():
-            hits = list(root.rglob(stem))
-            if hits:
-                return hits[0]
+def _resolve_img(ds: str, fname: str) -> Path | None:
+    if ds == "uhdm":
+        p = UHDM_TEST / fname
+        if p.is_file():
+            return p
+    elif ds == "fhdmi":
+        p = FHDMI_SRC / fname
+        if p.is_file():
+            return p
+        hits = list(Path("/home/abyss/datasets/fhdmi_data/official_test").rglob(fname))
+        return hits[0] if hits else None
+    elif ds == "lcd":
+        hits = list(LCD_VAL.rglob(fname))
+        return hits[0] if hits else None
     return None
+
+
+def _collect_full_coverage_images() -> list[tuple[str, Path, list[str]]]:
+    """Harvest ALL raw_attn>256 images + Top-3 max_sca + Top-2 max_lka per model + fixed anchors."""
+    reasons: dict[tuple[str, str], list[str]] = {}
+
+    def _add(ds: str, fname: str, reason: str):
+        key = (ds, fname)
+        reasons.setdefault(key, [])
+        if reason not in reasons[key]:
+            reasons[key].append(reason)
+
+    for ds, fn in FIXED_ANCHORS:
+        _add(ds, fn, "anchor")
+
+    ds_specs = [
+        ("uhdm", "per_image_uhdm500_{cid}.csv"),
+        ("fhdmi", "per_image_fhdmi_official_2019_{cid}.csv"),
+        ("lcd", "per_image_lcdmoire_val_100_{cid}.csv"),
+    ]
+    for exp_dir, cid in CSV_SOURCES:
+        all_rows = []
+        for ds, pat in ds_specs:
+            p = EXP_ROOT / exp_dir / pat.format(cid=cid)
+            if not p.is_file():
+                continue
+            with p.open("r", encoding="utf-8") as f:
+                for r in csv.DictReader(f):
+                    all_rows.append(
+                        (
+                            ds,
+                            r["image"],
+                            float(r.get("raw_attn_max", 0.0)),
+                            float(r.get("all_lka_max", 0.0)),
+                            float(r.get("all_sca_max", 0.0)),
+                        )
+                    )
+        # 1. ALL raw_attn > 256
+        for ds, fn, ra, _, _ in all_rows:
+            if ra > 256.0:
+                _add(ds, fn, f"{cid}:raw_attn={ra:.1f}")
+        # 2. Top-3 max_sca (for PMRNet models) & Top-2 max_lka (all models)
+        if not cid.startswith("mznet"):
+            for ds, fn, _, _, sc in sorted(all_rows, key=lambda t: t[4], reverse=True)[:3]:
+                _add(ds, fn, f"{cid}:top_sca={sc:.1f}")
+        else:
+            for ds, fn, _, _, sc in sorted(all_rows, key=lambda t: t[4], reverse=True)[:1]:
+                _add(ds, fn, f"{cid}:top_sca_w={sc:.1f}")
+        for ds, fn, _, lk, _ in sorted(all_rows, key=lambda t: t[3], reverse=True)[:2]:
+            _add(ds, fn, f"{cid}:top_lka={lk:.1f}")
+
+    resolved = []
+    for (ds, fn), rlist in sorted(reasons.items()):
+        rp = _resolve_img(ds, fn)
+        if rp is not None:
+            tag = f"{ds}_{Path(fn).stem.replace('_moire', '').replace('src_', '')}"
+            resolved.append((tag, rp, rlist))
+        else:
+            print(f"[WARN] Could not resolve {ds}/{fn}", flush=True)
+    return resolved
+
+
+def _load_model(mid: str, device: torch.device):
+    if mid == "mznet_repro":
+        return _load_mznet(False, CKPT_DIR / "mznet_m_repro_15ep.pth", device), True
+    builders = {
+        "v75": (build_pmrnet_v75, CKPT_DIR / "pmrnet_v75_15ep.pth"),
+        "v82": (build_pmrnet_v82, CKPT_DIR / "pmrnet_v82_15ep.pth"),
+        "v76": (build_pmrnet_v76, CKPT_DIR / "pmrnet_v76_15ep.pth"),
+        "v83s": (build_pmrnet_v83_spatial, CKPT_DIR / "pmrnet_v83s_15ep.pth"),
+        "v83a": (build_pmrnet_v83a, CKPT_DIR / "pmrnet_v83a_15ep.pth"),
+        "v83b": (build_pmrnet_v83b, CKPT_DIR / "pmrnet_v83b_15ep.pth"),
+    }
+    builder, ckpt_p = builders[mid]
+    ck = torch.load(str(ckpt_p), map_location="cpu", weights_only=False)
+    m = builder(**ck.get("model_cfg", {})).to(device).eval()
+    m.load_state_dict(ck["ema"])
+    return m, False
 
 
 @torch.inference_mode()
@@ -78,22 +161,26 @@ def main():
     torch.backends.cudnn.allow_tf32 = False
     torch.backends.cudnn.benchmark = False
 
-    resolved = []
-    for tag, p in PROBE_IMAGES:
-        rp = _resolve_existing(p)
-        if rp is not None:
-            resolved.append((tag, rp))
-        else:
-            print(f"[WARN] Missing probe image: {tag} ({p})", flush=True)
+    resolved = _collect_full_coverage_images()
+    print(f"Full-coverage probe set: {len(resolved)} unique images harvested from exp35-39 CSVs.", flush=True)
+    for tag, _, rlist in resolved:
+        print(f"  - {tag:16s} : {', '.join(rlist[:3])}", flush=True)
 
-    summary: dict[str, dict] = {"images": [t for t, _ in resolved], "models": {}}
+    # Pre-load image tensors on CPU once to avoid repeated JPEG/PNG decoding across 7 models
+    cached_imgs = []
+    for tag, rp, rlist in resolved:
+        with Image.open(rp) as im:
+            arr = np.asarray(im.convert("RGB"), dtype=np.float32) / 255.0
+        cached_imgs.append((tag, torch.from_numpy(arr).permute(2, 0, 1).unsqueeze(0), rlist))
 
-    for mid, builder, ckpt_p in MODELS:
-        ck = torch.load(str(ckpt_p), map_location="cpu", weights_only=False)
-        cfg = ck.get("model_cfg", {})
-        m = builder(**cfg).to(device).eval()
-        m.load_state_dict(ck["ema"])
+    summary: dict[str, dict] = {
+        "n_images": len(cached_imgs),
+        "images": [{"tag": t, "reasons": rl} for t, _, rl in cached_imgs],
+        "models": {},
+    }
 
+    for mid in ("mznet_repro", "v75", "v82", "v76", "v83s", "v83a", "v83b"):
+        m, is_mz = _load_model(mid, device)
         layer_stats: dict[str, dict] = {}
         handles = []
 
@@ -102,107 +189,151 @@ def main():
                 layer_stats[nm] = {
                     "kind": kind,
                     "max_in": 0.0,
+                    "peak_img_in": "",
                     "max_out": 0.0,
+                    "peak_img_out": "",
+                    "max_w": 0.0,
+                    "peak_img_w": "",
                     "max_raw_attn": 0.0,
+                    "peak_img_raw_attn": "",
                     "max_frac_gt6": 0.0,
+                    "max_frac_gt10": 0.0,
+                    "max_frac_gt12": 0.0,
                     "max_frac_gt256": 0.0,
-                    "peak_img": "",
                 }
             return layer_stats[nm]
 
         cur_tag = [""]
         for nm, mod in m.named_modules():
-            if isinstance(mod, (_BoundedLinearLKA, _LinearLKA)):
-                def _lka_hook(mod_, inp_, out_, _nm=nm):
+            if isinstance(mod, (_BoundedLinearLKA, _LinearLKA)) or nm.endswith(".LKA"):
+                def _lka_hook(_mod, inp_, out_, _nm=nm):
                     st = _ensure(_nm, "lka")
                     xin = float(inp_[0].detach().abs().max().item())
                     xout = float(out_.detach().abs().max().item())
                     if xin > st["max_in"]:
                         st["max_in"] = xin
+                        st["peak_img_in"] = cur_tag[0]
                     if xout > st["max_out"]:
                         st["max_out"] = xout
-                        st["peak_img"] = cur_tag[0]
+                        st["peak_img_out"] = cur_tag[0]
 
-                def _attn_hook(mod_, inp_, out_, _nm=nm):
+                def _attn_hook(_mod, _inp, out_, _nm=nm):
                     st = _ensure(_nm, "lka")
                     a = out_.detach().abs()
                     amax = float(a.max().item())
                     f6 = float((a > 6.0).float().mean().item())
+                    f10 = float((a > 10.0).float().mean().item())
+                    f12 = float((a > 12.0).float().mean().item())
                     f256 = float((a > 256.0).float().mean().item())
                     if amax > st["max_raw_attn"]:
                         st["max_raw_attn"] = amax
+                        st["peak_img_raw_attn"] = cur_tag[0]
                     if f6 > st["max_frac_gt6"]:
                         st["max_frac_gt6"] = f6
+                    if f10 > st["max_frac_gt10"]:
+                        st["max_frac_gt10"] = f10
+                    if f12 > st["max_frac_gt12"]:
+                        st["max_frac_gt12"] = f12
                     if f256 > st["max_frac_gt256"]:
                         st["max_frac_gt256"] = f256
 
                 handles.append(mod.register_forward_hook(_lka_hook))
-                handles.append(mod.conv1.register_forward_hook(_attn_hook))
-            elif nm.endswith(".sca") or nm.endswith(".lsca"):
-                def _sca_hook(mod_, inp_, out_, _nm=nm):
+                if hasattr(mod, "conv1"):
+                    handles.append(mod.conv1.register_forward_hook(_attn_hook))
+
+            elif is_mz and (nm.endswith(".SCA") or nm.endswith(".sca")):
+                # In MZNet, SCA(x) outputs dimensionless multiplier w; true post-multiply feature is x * w!
+                def _mz_sca_hook(_mod, inp_, out_, _nm=nm):
+                    st = _ensure(_nm, "sca")
+                    x_t = inp_[0].detach()
+                    w_t = out_.detach()
+                    xin = float(x_t.abs().max().item())
+                    wmax = float(w_t.abs().max().item())
+                    xout = float((x_t * w_t).abs().max().item())
+                    if xin > st["max_in"]:
+                        st["max_in"] = xin
+                        st["peak_img_in"] = cur_tag[0]
+                    if wmax > st["max_w"]:
+                        st["max_w"] = wmax
+                        st["peak_img_w"] = cur_tag[0]
+                    if xout > st["max_out"]:
+                        st["max_out"] = xout
+                        st["peak_img_out"] = cur_tag[0]
+
+                handles.append(mod.register_forward_hook(_mz_sca_hook))
+
+            elif (not is_mz) and (nm.endswith(".sca") or nm.endswith(".lsca")):
+                def _pmr_sca_hook(_mod, inp_, out_, _nm=nm):
                     st = _ensure(_nm, "sca")
                     xin = float(inp_[0].detach().abs().max().item())
                     xout = float(out_.detach().abs().max().item())
                     if xin > st["max_in"]:
                         st["max_in"] = xin
+                        st["peak_img_in"] = cur_tag[0]
                     if xout > st["max_out"]:
                         st["max_out"] = xout
-                        st["peak_img"] = cur_tag[0]
+                        st["peak_img_out"] = cur_tag[0]
 
-                handles.append(mod.register_forward_hook(_sca_hook))
+                handles.append(mod.register_forward_hook(_pmr_sca_hook))
+                if hasattr(mod, "proj"):
+                    def _pmr_w_hook(_mod, _inp, out_, _nm=nm):
+                        st = _ensure(_nm, "sca")
+                        wmax = float(out_.detach().abs().max().item())
+                        if wmax > st["max_w"]:
+                            st["max_w"] = wmax
+                            st["peak_img_w"] = cur_tag[0]
 
-        for tag, rp in resolved:
+                    handles.append(mod.proj.register_forward_hook(_pmr_w_hook))
+
+        for tag, x_cpu, _ in cached_imgs:
             cur_tag[0] = tag
-            with Image.open(rp) as im:
-                x = torch.from_numpy(np.asarray(im.convert("RGB"), dtype=np.float32) / 255.0).permute(2, 0, 1).unsqueeze(0).to(device)
-            xp, _ = _pad_official(x, mult=32)
-            _ = m(xp)[0]
+            xp, _ = _pad_official(x_cpu.to(device), mult=32)
+            _ = m(xp)[2] if is_mz else m(xp)[0]
 
         for h in handles:
             h.remove()
         del m
         torch.cuda.empty_cache()
 
-        lka_rows = sorted(
-            [{"layer": k, **v} for k, v in layer_stats.items() if v["kind"] == "lka"],
-            key=lambda r: r["max_out"],
-            reverse=True,
-        )
-        sca_rows = sorted(
-            [{"layer": k, **v} for k, v in layer_stats.items() if v["kind"] == "sca"],
-            key=lambda r: r["max_out"],
-            reverse=True,
-        )
-        attn_rows = sorted(
-            [{"layer": k, **v} for k, v in layer_stats.items() if v["kind"] == "lka"],
-            key=lambda r: r["max_raw_attn"],
-            reverse=True,
-        )
-        # Round values nicely
-        for lst in (lka_rows, sca_rows, attn_rows):
-            for r in lst:
-                r["max_in"] = round(r["max_in"], 2)
-                r["max_out"] = round(r["max_out"], 2)
-                r["max_raw_attn"] = round(r["max_raw_attn"], 2)
-                r["max_frac_gt6"] = round(r["max_frac_gt6"], 6)
-                r["max_frac_gt256"] = round(r["max_frac_gt256"], 7)
+        lka_all = [{"layer": k, **v} for k, v in layer_stats.items() if v["kind"] == "lka"]
+        sca_all = [{"layer": k, **v} for k, v in layer_stats.items() if v["kind"] == "sca"]
+        for r in lka_all + sca_all:
+            for fk in ("max_in", "max_out", "max_w", "max_raw_attn"):
+                r[fk] = round(r[fk], 2)
+            for fk in ("max_frac_gt6", "max_frac_gt10", "max_frac_gt12", "max_frac_gt256"):
+                r[fk] = round(r[fk], 6)
+
+        lka_by_out = sorted(lka_all, key=lambda r: r["max_out"], reverse=True)
+        lka_by_attn = sorted(lka_all, key=lambda r: r["max_raw_attn"], reverse=True)
+        sca_by_out = sorted(sca_all, key=lambda r: r["max_out"], reverse=True)
+        sca_by_w = sorted(sca_all, key=lambda r: r["max_w"], reverse=True)
 
         summary["models"][mid] = {
-            "top5_lka_by_out": lka_rows[:5],
-            "top5_lka_by_raw_attn": attn_rows[:5],
-            "top5_sca_by_out": sca_rows[:5],
-            "n_lka_layers_gt6": sum(1 for r in lka_rows if r["max_raw_attn"] > 6.0),
-            "n_lka_layers_gt256": sum(1 for r in lka_rows if r["max_raw_attn"] > 256.0),
+            "top6_lka_by_out": lka_by_out[:6],
+            "top6_lka_by_raw_attn": lka_by_attn[:6],
+            "top6_sca_by_out": sca_by_out[:6],
+            "top6_sca_by_w": sca_by_w[:6],
+            "layers_gt256": [r for r in lka_by_attn if r["max_raw_attn"] > 256.0],
+            "n_lka_layers_gt6": sum(1 for r in lka_all if r["max_raw_attn"] > 6.0),
+            "n_lka_layers_gt10": sum(1 for r in lka_all if r["max_raw_attn"] > 10.0),
+            "n_lka_layers_gt12": sum(1 for r in lka_all if r["max_raw_attn"] > 12.0),
+            "n_lka_layers_gt256": sum(1 for r in lka_all if r["max_raw_attn"] > 256.0),
         }
+        t_lk = lka_by_out[0]
+        t_ra = lka_by_attn[0]
+        t_sc = sca_by_out[0]
+        t_sw = sca_by_w[0]
         print(
-            f"[{mid:4s}] Top LKA out: {lka_rows[0]['layer']}={lka_rows[0]['max_out']} (in={lka_rows[0]['max_in']}, raw_attn={lka_rows[0]['max_raw_attn']}, frac>6={lka_rows[0]['max_frac_gt6']*100:.3f}%, img={lka_rows[0]['peak_img']}) | "
-            f"Top SCA out: {sca_rows[0]['layer']}={sca_rows[0]['max_out']} (in={sca_rows[0]['max_in']}, img={sca_rows[0]['peak_img']})",
+            f"[{mid:11s}] LKA_out: {t_lk['layer']}={t_lk['max_out']} (in={t_lk['max_in']}, {t_lk['peak_img_out']}) | "
+            f"raw_attn: {t_ra['layer']}={t_ra['max_raw_attn']} (f>6={t_ra['max_frac_gt6']*100:.2f}%, f>12={t_ra['max_frac_gt12']*100:.2f}%, {t_ra['peak_img_raw_attn']}) | "
+            f"SCA_out: {t_sc['layer']}={t_sc['max_out']} (in={t_sc['max_in']}, w={t_sc['max_w']}, {t_sc['peak_img_out']}) | "
+            f"SCA_w: {t_sw['layer']}={t_sw['max_w']} ({t_sw['peak_img_w']})",
             flush=True,
         )
 
     OUT_JSON.parent.mkdir(parents=True, exist_ok=True)
     OUT_JSON.write_text(json.dumps(summary, indent=2), encoding="utf-8")
-    print(f"Saved layer activation probe -> {OUT_JSON}", flush=True)
+    print(f"Saved full-coverage layer probe -> {OUT_JSON}", flush=True)
 
 
 if __name__ == "__main__":

@@ -16,6 +16,7 @@ from pathlib import Path
 LEADERBOARD_DIR = Path("/mnt/d/abyss/Projects/PMoireR/experiments/gate_15ep_leaderboard")
 CARDS_DIR = LEADERBOARD_DIR / "cards"
 EXP31_AUDIT_JSON = Path("/mnt/d/abyss/Projects/PMoireR/experiments/exp31_rigorous_paper_audit/rigorous_audit_summary.json")
+EXP39_REPRO_JSON = Path("/mnt/d/abyss/Projects/PMoireR/experiments/exp39_mznet_m_repro_15ep/mznet_m_repro_15ep_strict_fp32_report.json")
 
 PROTOCOL = {
     "gate_epochs": 15,
@@ -129,6 +130,47 @@ def _build_strict_fp32_rows(cards: list[dict]) -> list[dict]:
                 "explosions": f"{n_exp} / 2,619 (`max {max_end:.2f}`)",
             }
         )
+
+    # 3. Include Repro MZNet-M (TLC=On) alongside TLC=Off in Table 1A for complete anchor parity
+    if EXP39_REPRO_JSON.is_file():
+        exp39 = json.loads(EXP39_REPRO_JSON.read_text(encoding="utf-8"))
+        m_tlc = exp39.get("modes", {}).get("tlc")
+        if m_tlc:
+            hw = m_tlc["hardware"]
+            bt = hw["cudnn_bench_True"]
+            bf = hw["cudnn_bench_False"]
+            u_un = m_tlc["uhdm_splits"]["unseen450"]
+            u_full = m_tlc["uhdm_splits"]["full500"]
+            u_v50 = m_tlc["uhdm_splits"]["val50"]
+            f = m_tlc["fhdmi_official_2019"]
+            l = m_tlc["lcdmoire_val_100"]
+            n_exp = int(u_full.get("n_ending_gt1p4", 0)) + int(f.get("n_ending_gt1p4", 0)) + int(l.get("n_ending_gt1p4", 0))
+            max_end = max(
+                float(u_full.get("max_ending_abs", 0.0)),
+                float(f.get("max_ending_abs", 0.0)),
+                float(l.get("max_ending_abs", 0.0)),
+            )
+            repro = exp39.get("repro_meta", {})
+            rows.append(
+                {
+                    "name": "MZNet-M (Official, Repro TLC=On)",
+                    "rng_batch": f"Repro (`s={repro.get('init_seed')}/d={repro.get('data_seed')}`)",
+                    "params_M": hw["params_M"],
+                    "macs_4k_T": hw["flop_counter_macs_4k_T"],
+                    "vram_steady_T": bt["vram_steady_GB"],
+                    "vram_pre_T": bt["vram_pre_warmup_GB"],
+                    "vram_steady_F": bf["vram_steady_GB"],
+                    "ms_T": bt["median_ms"],
+                    "ms_F": bf["median_ms"],
+                    "unseen450": u_un,
+                    "full500_psnr": u_full["psnr"],
+                    "val50_fp32_psnr": u_v50.get("psnr"),
+                    "fhdmi": f,
+                    "lcd": l,
+                    "clean_id": m_tlc.get("clean_id_50_fp32"),
+                    "explosions": f"{n_exp} / 2,619 (`max {max_end:.2f}`)",
+                }
+            )
 
     rows.sort(key=lambda r: r["unseen450"]["psnr"], reverse=True)
     return rows
