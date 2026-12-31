@@ -68,6 +68,20 @@ PREFLIGHT_OUT = EXP_ROOT / "exp35_v76_v83_preflight"
 FORBIDDEN_OPS = {"Tanh", "Erf", "CumSum"}
 
 ARCH_SPECS: dict[str, dict] = {
+    "v75_repro": {
+        "prefix": "pmrnet_v75_repro",
+        "card_id": "pmrnet_v75_repro_15ep",
+        "card_name": "PMRNet-v7.5 (Repro Unbounded-LKA Control)",
+        "short_label": "PMRNet-v7.5-Repro",
+        "exp_rel": "experiments/exp40_v75_repro_15ep",
+        "cfg": {
+            "enc_blk_nums": (2, 2, 4, 6),
+            "dec_blk_nums": (6, 4, 2, 2),
+            "strip_ks": (9, 15, 19, 21),  # Bit-identical to v7.6 except unbounded _LinearLKA
+            "win_ks": (15, 15, 19, 23),
+        },
+        "builder": build_pmrnet_v75,
+    },
     "v76": {
         "prefix": "pmrnet_v76",
         "card_id": "pmrnet_v76_15ep",
@@ -328,24 +342,34 @@ def _profile_single_model(arch_key: str, device: torch.device, n_warmup: int = 3
     # Optional cuDNN first-run spike localization for v76 (run AFTER isolated benchmarks)
     spike_layers = _diagnose_cudnn_spike(m, device) if arch_key == "v76" else []
 
-    # FP16 extreme-input stability stress test directly on _BoundedLinearLKA & full model
+    # FP16 extreme-input stability stress test directly on LKA & full model
     m_half = m.half().eval()
-    lka_mod = next(mod for mod in m_half.modules() if isinstance(mod, _BoundedLinearLKA))
-    x_ext = torch.randn(1, lka_mod.conv0.in_channels, 32, 32, device=device, dtype=torch.float16) * 200.0
-    y_lka_ext = lka_mod(x_ext)
-    lka_fp16_finite = bool(torch.isfinite(y_lka_ext).all().item())
-    # Also check raw extreme attn -> bound directly
-    attn_extreme = torch.tensor([-1e4, -256.0, -6.0, -1.0, 0.0, 1.0, 6.0, 256.0, 1e4], device=device, dtype=torch.float16)
-    a = attn_extreme.clamp(-256.0, 256.0)
-    s = a * lka_mod._inv_g
-    ab = a / torch.sqrt(1.0 + s * s)
-    attn_bound_finite = bool(torch.isfinite(ab).all().item())
-    attn_bound_max = round(float(ab.abs().max().item()), 4)
+    if n_bounded_lka > 0:
+        lka_mod = next(mod for mod in m_half.modules() if isinstance(mod, _BoundedLinearLKA))
+        x_ext = torch.randn(1, lka_mod.conv0.in_channels, 32, 32, device=device, dtype=torch.float16) * 200.0
+        y_lka_ext = lka_mod(x_ext)
+        lka_fp16_finite = bool(torch.isfinite(y_lka_ext).all().item())
+        # Also check raw extreme attn -> bound directly
+        attn_extreme = torch.tensor([-1e4, -256.0, -6.0, -1.0, 0.0, 1.0, 6.0, 256.0, 1e4], device=device, dtype=torch.float16)
+        a = attn_extreme.clamp(-256.0, 256.0)
+        s = a * lka_mod._inv_g
+        ab = a / torch.sqrt(1.0 + s * s)
+        attn_bound_finite = bool(torch.isfinite(ab).all().item())
+        attn_bound_max = round(float(ab.abs().max().item()), 4)
+        del x_ext, y_lka_ext
+    else:
+        lka_mod = next(mod for mod in m_half.modules() if isinstance(mod, _LinearLKA))
+        x_ext = torch.randn(1, lka_mod.conv0.in_channels, 32, 32, device=device, dtype=torch.float16) * 20.0
+        y_lka_ext = lka_mod(x_ext)
+        lka_fp16_finite = bool(torch.isfinite(y_lka_ext).all().item())
+        attn_bound_finite = True
+        attn_bound_max = None
+        del x_ext, y_lka_ext
 
     x_full_ext = torch.randn(1, 3, 256, 256, device=device, dtype=torch.float16) * 25.0
     y_full_ext = m_half(x_full_ext)[0]
     full_fp16_finite = bool(torch.isfinite(y_full_ext).all().item())
-    del x_ext, y_lka_ext, x_full_ext, y_full_ext
+    del x_full_ext, y_full_ext
 
     # FP16 ONNX export & op verification
     class _Wrap(nn.Module):
@@ -439,11 +463,11 @@ def _train_smoke_2steps(arch_key: str, device: torch.device) -> dict:
             gnorms.append(round(gn, 4))
             step_ms = (time.perf_counter() - t_s) * 1000.0
     peak_gb = round(torch.cuda.max_memory_allocated() / (1024**3), 2)
-    # Verify non-zero grad reached _BoundedLinearLKA conv1 weights
+    # Verify non-zero grad reached LKA conv1 weights
     lka_grads = [
         float(mod.conv1.weight.grad.abs().max().item())
         for mod in m.modules()
-        if isinstance(mod, _BoundedLinearLKA) and mod.conv1.weight.grad is not None
+        if isinstance(mod, (_BoundedLinearLKA, _LinearLKA)) and mod.conv1.weight.grad is not None
     ]
     del m, cm, opt, loss_fn
     torch.cuda.empty_cache()
@@ -484,7 +508,10 @@ def run_preflight(arches: list[str], device: torch.device, save_onnx_dir: Path |
         torch.backends.cuda.matmul.allow_tf32 = False
         torch.backends.cudnn.allow_tf32 = False
         hw = _profile_single_model(k, device, n_warmup=3, n_runs=10, save_onnx_dir=save_onnx_dir)
-        if k == "v76":
+        if k == "v75_repro":
+            assert hw["params_exact"] == p_v75, f"v75_repro params {hw['params_exact']} != v75 {p_v75}"
+            assert hw["n_bounded_lka"] == 0 and hw["n_unbounded_lka"] == 29 and hw["n_cola_v3"] == 0
+        elif k == "v76":
             assert hw["params_exact"] == p_v75, f"v76 params {hw['params_exact']} != v75 {p_v75}"
             assert hw["n_bounded_lka"] == 29 and hw["n_unbounded_lka"] == 0 and hw["n_cola_v3"] == 0
         elif k == "v83s":
@@ -496,11 +523,12 @@ def run_preflight(arches: list[str], device: torch.device, save_onnx_dir: Path |
         elif k == "v83b":
             assert hw["n_bounded_lka"] == 27 and hw["n_unbounded_lka"] == 0 and hw["n_cola_v3"] == 7
         assert not hw["onnx_fp16"]["forbidden_ops"], f"Forbidden ONNX ops: {hw['onnx_fp16']['forbidden_ops']}"
-        assert all(hw["fp16_stress"].values()), f"FP16 stress failed: {hw['fp16_stress']}"
-        assert hw["fp16_stress"]["attn_bound_max_abs"] <= 6.0001
+        assert hw["fp16_stress"]["lka_ext_finite"] and hw["fp16_stress"]["attn_bound_finite"] and hw["fp16_stress"]["full_ext_finite"], f"FP16 stress failed: {hw['fp16_stress']}"
+        if hw["n_bounded_lka"] > 0:
+            assert hw["fp16_stress"]["attn_bound_max_abs"] <= 6.0001
 
         smoke = _train_smoke_2steps(k, device)
-        assert smoke["all_finite"] and smoke["n_lka_with_nonzero_grad"] == hw["n_bounded_lka"]
+        assert smoke["all_finite"] and smoke["n_lka_with_nonzero_grad"] == (hw["n_bounded_lka"] + hw["n_unbounded_lka"])
 
         report["models"][k] = {"hardware": hw, "train_smoke": smoke}
         b_on = hw["cudnn_bench_True"]
@@ -742,8 +770,21 @@ def evaluate_arch_strict(arch_key: str, device: torch.device, seed_suffix: str =
         ("pmrnet_v81_15ep", "per_image_pmrnet_v81_15ep.csv", "per_image_fhdmi_official_2019_pmrnet_v81_15ep.csv", "per_image_lcdmoire_val_100_pmrnet_v81_15ep.csv"),
         ("pmrnet_v82_15ep", "per_image_pmrnet_v82_15ep.csv", "per_image_fhdmi_official_2019_pmrnet_v82_15ep.csv", "per_image_lcdmoire_val_100_pmrnet_v82_15ep.csv"),
     ]
-    # Also compare intra-ablation pairs (v76, v83s, v83a) whenever their CSVs already exist
-    for prev_k in ("v76", "v83s", "v83a"):
+    # Also include same-RNG MZNet-M Repro (exp39) anchors when available
+    exp39_dir = EXP_ROOT / "exp39_mznet_m_repro_15ep"
+    for mode_tag in ("notlc", "tlc"):
+        aid = f"mznet_m_repro_15ep_{mode_tag}"
+        if (exp39_dir / f"per_image_uhdm500_{aid}.csv").is_file():
+            anchors.append(
+                (
+                    aid,
+                    str(exp39_dir / f"per_image_uhdm500_{aid}.csv"),
+                    str(exp39_dir / f"per_image_fhdmi_official_2019_{aid}.csv"),
+                    str(exp39_dir / f"per_image_lcdmoire_val_100_{aid}.csv"),
+                )
+            )
+    # Also compare intra-ablation pairs (v75_repro, v76, v83s, v83a) whenever their CSVs already exist
+    for prev_k in ("v75_repro", "v76", "v83s", "v83a"):
         if prev_k == arch_key:
             continue
         psp = ARCH_SPECS[prev_k]
@@ -760,8 +801,8 @@ def evaluate_arch_strict(arch_key: str, device: torch.device, seed_suffix: str =
             )
 
     paired = {}
-    metrics_uhdm = [("psnr", True), ("ssim", True), ("lpips", False), ("res_macro_12_100px_rms", False), ("dx_abs_err", False)]
-    metrics_cross = [("psnr", True), ("ssim", True), ("lpips", False)]
+    metrics_uhdm = [("psnr", True), ("psnr_mean_aligned", True), ("ssim", True), ("lpips", False), ("res_macro_12_100px_rms", False), ("dx_abs_err", False)]
+    metrics_cross = [("psnr", True), ("psnr_mean_aligned", True), ("ssim", True), ("lpips", False)]
     for aid, f_u, f_f, f_l in anchors:
         pu = Path(f_u) if Path(f_u).is_absolute() else (EXP31_AUDIT_DIR / f_u)
         pf = Path(f_f) if Path(f_f).is_absolute() else (EXP31_AUDIT_DIR / f_f)

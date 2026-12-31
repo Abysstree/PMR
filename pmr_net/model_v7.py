@@ -77,6 +77,15 @@ class _BoundedLinearLKA(nn.Module):
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         attn = self.conv1(self.conv_spatial(self.conv0(x)))
+        if not self.training and not torch.is_grad_enabled() and not torch.onnx.is_in_onnx_export():
+            # Inference-only in-place path: avoids holding (attn, a, s, denom) alive simultaneously
+            # (~-0.50 GB steady 4K fp32 VRAM), while leaving training autograd & ONNX tracing untouched.
+            attn.clamp_(-256.0, 256.0)
+            denom = attn.mul(self._inv_g)
+            denom.square_().add_(1.0).sqrt_()
+            attn.div_(denom)
+            del denom
+            return attn.mul_(x)
         a = attn.clamp(-256.0, 256.0)
         s = a * self._inv_g
         attn_bound = a / torch.sqrt(1.0 + s * s)

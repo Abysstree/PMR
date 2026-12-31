@@ -49,6 +49,14 @@ CSV_SOURCES = [
     ("exp37_v83a_bounded_lka_15ep", "pmrnet_v83a_15ep"),
     ("exp38_v83b_h4cola_bounded_15ep", "pmrnet_v83b_15ep"),
     ("exp39_mznet_m_repro_15ep", "mznet_m_repro_15ep_notlc"),
+    ("exp40_v75_repro_15ep", "pmrnet_v75_repro_15ep"),
+]
+
+# Extra symmetric sources from exp33 for legacy unbounded v7.5 / v8.2 (fixes selection asymmetry)
+EXTRA_EXP33_CSVS = [
+    ("fhdmi", "v75_15ep", EXP_ROOT / "exp33_4k_softknee_and_v75_scan" / "per_image_fhdmi2019_v75_15ep.csv"),
+    ("lcd",   "v75_15ep", EXP_ROOT / "exp33_4k_softknee_and_v75_scan" / "per_image_lcdmoire100_v75_15ep.csv"),
+    ("lcd",   "v82_15ep", EXP_ROOT / "exp33_4k_softknee_and_v75_scan" / "per_image_lcdmoire100_v82_15ep.csv"),
 ]
 
 FIXED_ANCHORS = [
@@ -125,6 +133,21 @@ def _collect_full_coverage_images() -> list[tuple[str, Path, list[str]]]:
         for ds, fn, _, lk, _ in sorted(all_rows, key=lambda t: t[3], reverse=True)[:2]:
             _add(ds, fn, f"{cid}:top_lka={lk:.1f}")
 
+    # Harvest top-2 max_sca and top-1 max_lka from exp33 legacy unbounded scans so v7.5 & v8.2 are symmetrically represented
+    for ds, cid, p in EXTRA_EXP33_CSVS:
+        if not p.is_file():
+            continue
+        rows_e = []
+        with p.open("r", encoding="utf-8") as f:
+            for r in csv.DictReader(f):
+                fn = r.get("image") or r.get("name") or r.get("filename") or ""
+                if fn:
+                    rows_e.append((fn, float(r.get("all_lka_max", 0.0)), float(r.get("all_sca_max", 0.0))))
+        for fn, _, sc in sorted(rows_e, key=lambda t: t[2], reverse=True)[:2]:
+            _add(ds, fn, f"{cid}:top_sca={sc:.1f}")
+        for fn, lk, _ in sorted(rows_e, key=lambda t: t[1], reverse=True)[:1]:
+            _add(ds, fn, f"{cid}:top_lka={lk:.1f}")
+
     resolved = []
     for (ds, fn), rlist in sorted(reasons.items()):
         rp = _resolve_img(ds, fn)
@@ -141,6 +164,7 @@ def _load_model(mid: str, device: torch.device):
         return _load_mznet(False, CKPT_DIR / "mznet_m_repro_15ep.pth", device), True
     builders = {
         "v75": (build_pmrnet_v75, CKPT_DIR / "pmrnet_v75_15ep.pth"),
+        "v75_repro": (build_pmrnet_v75, CKPT_DIR / "pmrnet_v75_repro_15ep.pth"),
         "v82": (build_pmrnet_v82, CKPT_DIR / "pmrnet_v82_15ep.pth"),
         "v76": (build_pmrnet_v76, CKPT_DIR / "pmrnet_v76_15ep.pth"),
         "v83s": (build_pmrnet_v83_spatial, CKPT_DIR / "pmrnet_v83s_15ep.pth"),
@@ -179,7 +203,7 @@ def main():
         "models": {},
     }
 
-    for mid in ("mznet_repro", "v75", "v82", "v76", "v83s", "v83a", "v83b"):
+    for mid in ("mznet_repro", "v75", "v75_repro", "v82", "v76", "v83s", "v83a", "v83b"):
         m, is_mz = _load_model(mid, device)
         layer_stats: dict[str, dict] = {}
         handles = []
@@ -196,9 +220,13 @@ def main():
                     "peak_img_w": "",
                     "max_raw_attn": 0.0,
                     "peak_img_raw_attn": "",
+                    "frac_gt6_at_raw_peak": 0.0,
+                    "frac_gt12_at_raw_peak": 0.0,
                     "max_frac_gt6": 0.0,
+                    "peak_img_frac_gt6": "",
                     "max_frac_gt10": 0.0,
                     "max_frac_gt12": 0.0,
+                    "peak_img_frac_gt12": "",
                     "max_frac_gt256": 0.0,
                 }
             return layer_stats[nm]
@@ -228,12 +256,16 @@ def main():
                     if amax > st["max_raw_attn"]:
                         st["max_raw_attn"] = amax
                         st["peak_img_raw_attn"] = cur_tag[0]
+                        st["frac_gt6_at_raw_peak"] = f6
+                        st["frac_gt12_at_raw_peak"] = f12
                     if f6 > st["max_frac_gt6"]:
                         st["max_frac_gt6"] = f6
+                        st["peak_img_frac_gt6"] = cur_tag[0]
                     if f10 > st["max_frac_gt10"]:
                         st["max_frac_gt10"] = f10
                     if f12 > st["max_frac_gt12"]:
                         st["max_frac_gt12"] = f12
+                        st["peak_img_frac_gt12"] = cur_tag[0]
                     if f256 > st["max_frac_gt256"]:
                         st["max_frac_gt256"] = f256
 
@@ -300,7 +332,7 @@ def main():
         for r in lka_all + sca_all:
             for fk in ("max_in", "max_out", "max_w", "max_raw_attn"):
                 r[fk] = round(r[fk], 2)
-            for fk in ("max_frac_gt6", "max_frac_gt10", "max_frac_gt12", "max_frac_gt256"):
+            for fk in ("frac_gt6_at_raw_peak", "frac_gt12_at_raw_peak", "max_frac_gt6", "max_frac_gt10", "max_frac_gt12", "max_frac_gt256"):
                 r[fk] = round(r[fk], 6)
 
         lka_by_out = sorted(lka_all, key=lambda r: r["max_out"], reverse=True)
