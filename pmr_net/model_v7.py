@@ -65,6 +65,9 @@ class _BoundedLinearLKA(nn.Module):
     Leaves `out` amplitude completely uncapped (eliminating static-cap FHDMi SSIM loss),
     uses pure ONNX ops (`Clip/Mul/Add/Sqrt/Div`, zero `Tanh/Erf`), prevents FP16 square
     overflow (`(256/6)^2 = 1820.4 << 65504`), and stays O(a^3)-flat near zero.
+    Persists `bound_g_buf` in `state_dict` so loading a checkpoint with a mismatched `g`
+    raises ValueError instead of silently using the wrong bound (legacy checkpoints without
+    `bound_g_buf` remain `strict=True` loadable).
     """
 
     def __init__(self, dim: int, bound_g: float = 6.0):
@@ -74,12 +77,34 @@ class _BoundedLinearLKA(nn.Module):
         self.conv1 = nn.Conv2d(dim, dim, kernel_size=1, bias=True)
         self.bound_g = float(bound_g)
         self._inv_g = 1.0 / float(bound_g)
+        self.register_buffer("bound_g_buf", torch.tensor(float(bound_g), dtype=torch.float32))
+
+    def _load_from_state_dict(
+        self, state_dict, prefix, local_metadata, strict, missing_keys, unexpected_keys, error_msgs
+    ):
+        buf_key = prefix + "bound_g_buf"
+        if buf_key in state_dict:
+            ckpt_g = float(state_dict[buf_key].item())
+            if abs(ckpt_g - self.bound_g) > 1e-4:
+                raise ValueError(
+                    f"_BoundedLinearLKA bound_g mismatch at '{prefix}': "
+                    f"model has bound_g={self.bound_g}, checkpoint has bound_g={ckpt_g}. "
+                    f"Instantiate the model with matching bound_lka_g={ckpt_g}."
+                )
+        else:
+            # Backwards compatibility for legacy checkpoints saved before `bound_g_buf` was added
+            state_dict[buf_key] = self.bound_g_buf.clone()
+        super()._load_from_state_dict(
+            state_dict, prefix, local_metadata, strict, missing_keys, unexpected_keys, error_msgs
+        )
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         attn = self.conv1(self.conv_spatial(self.conv0(x)))
         if not self.training and not torch.is_grad_enabled() and not torch.onnx.is_in_onnx_export():
             # Inference-only in-place path: avoids holding (attn, a, s, denom) alive simultaneously
             # (~-0.50 GB steady 4K fp32 VRAM), while leaving training autograd & ONNX tracing untouched.
+            # WARNING: mutates `conv1`'s output tensor in-place; forward hooks on `conv1` MUST read
+            # scalar stats immediately or `.clone()` the tensor instead of retaining a reference.
             attn.clamp_(-256.0, 256.0)
             denom = attn.mul(self._inv_g)
             denom.square_().add_(1.0).sqrt_()

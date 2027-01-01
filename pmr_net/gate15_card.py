@@ -17,6 +17,14 @@ LEADERBOARD_DIR = Path("/mnt/d/abyss/Projects/PMoireR/experiments/gate_15ep_lead
 CARDS_DIR = LEADERBOARD_DIR / "cards"
 EXP31_AUDIT_JSON = Path("/mnt/d/abyss/Projects/PMoireR/experiments/exp31_rigorous_paper_audit/rigorous_audit_summary.json")
 EXP39_REPRO_JSON = Path("/mnt/d/abyss/Projects/PMoireR/experiments/exp39_mznet_m_repro_15ep/mznet_m_repro_15ep_strict_fp32_report.json")
+INPLACE_HW_JSON = Path("/mnt/d/abyss/Projects/PMoireR/experiments/exp35_v76_v83_preflight/inplace_lka_vram_verify.json")
+_CARD_TO_INPLACE_KEY = {
+    "pmrnet_v75_repro_15ep": "v75_repro",
+    "pmrnet_v76_15ep": "v76",
+    "pmrnet_v83s_15ep": "v83s",
+    "pmrnet_v83a_15ep": "v83a",
+    "pmrnet_v83b_15ep": "v83b",
+}
 
 PROTOCOL = {
     "gate_epochs": 15,
@@ -86,7 +94,11 @@ def _build_strict_fp32_rows(cards: list[dict]) -> list[dict]:
                 }
             )
 
-    # 2. Load new reproducible strict IEEE fp32 cards (exp35+)
+    # 2. Load new reproducible strict IEEE fp32 cards (exp35+), overlaying verified post-in-place same-batch HW
+    inplace_hw = {}
+    if INPLACE_HW_JSON.is_file():
+        inplace_hw = json.loads(INPLACE_HW_JSON.read_text(encoding="utf-8")).get("same_batch_4k_hw_after_inplace", {})
+
     for c in cards:
         if "uhdm_unseen450_ieee_fp32" not in c:
             continue
@@ -105,8 +117,25 @@ def _build_strict_fp32_rows(cards: list[dict]) -> list[dict]:
             float(l.get("max_ending_abs", 0.0)),
         )
         repro = c.get("repro_meta", {})
+        ip_key = _CARD_TO_INPLACE_KEY.get(c["id"])
+        if ip_key and ip_key in inplace_hw:
+            bt = inplace_hw[ip_key]["cudnn_bench_True"]
+            bf = inplace_hw[ip_key]["cudnn_bench_False"]
+            vram_st_T = bt["vram_steady_GB"]
+            vram_pre_T = bt["vram_pre_warmup_GB"]
+            vram_st_F = bf["vram_steady_GB"]
+            ms_T = bt["median_ms"]
+            ms_F = bf["median_ms"]
+            hw_tag = "isolated 12-31 in-place"
+        else:
+            vram_st_T = hw["vram_4k_GB"]
+            vram_pre_T = hw.get("vram_pre_warmup_GB", hw["vram_4k_GB"])
+            vram_st_F = hw.get("vram_bench_false_GB", hw["vram_4k_GB"])
+            ms_T = hw["infer_4k_ms"]
+            ms_F = hw.get("infer_4k_bench_false_ms", hw["infer_4k_ms"])
+            hw_tag = "isolated 01-01 hot" if c["id"] == "pmrnet_v76_g12_15ep" else "isolated 12-31"
         batch_lbl = (
-            f"Repro (`s={repro.get('init_seed')}/d={repro.get('data_seed')}`, isolated HW)"
+            f"Repro (`s={repro.get('init_seed')}/d={repro.get('data_seed')}`, {hw_tag})"
             if repro.get("deterministic_loader")
             else "Legacy (serial HW)"
         )
@@ -116,11 +145,11 @@ def _build_strict_fp32_rows(cards: list[dict]) -> list[dict]:
                 "rng_batch": batch_lbl,
                 "params_M": hw["params_M"],
                 "macs_4k_T": hw["macs_4k_T"],
-                "vram_steady_T": hw["vram_4k_GB"],
-                "vram_pre_T": hw.get("vram_pre_warmup_GB", hw["vram_4k_GB"]),
-                "vram_steady_F": hw.get("vram_bench_false_GB", hw["vram_4k_GB"]),
-                "ms_T": hw["infer_4k_ms"],
-                "ms_F": hw.get("infer_4k_bench_false_ms", hw["infer_4k_ms"]),
+                "vram_steady_T": vram_st_T,
+                "vram_pre_T": vram_pre_T,
+                "vram_steady_F": vram_st_F,
+                "ms_T": ms_T,
+                "ms_F": ms_F,
                 "unseen450": u_un,
                 "full500_psnr": u_full["psnr"],
                 "val50_fp32_psnr": u_v50.get("psnr"),
@@ -226,6 +255,10 @@ def rebuild_leaderboard() -> Path:
         "| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |",
     ]
 
+    inplace_hw_1b = {}
+    if INPLACE_HW_JSON.is_file():
+        inplace_hw_1b = json.loads(INPLACE_HW_JSON.read_text(encoding="utf-8")).get("same_batch_4k_hw_after_inplace", {})
+
     for c in cards:
         v = c["val50_4k"]
         hw = c["hardware"]
@@ -234,9 +267,17 @@ def rebuild_leaderboard() -> Path:
         g18 = sp.get("game_02_02")
         u18_str = f"{u18['chroma_rms']:.3f} / {u18['fft_peak_ratio']:.1f}" if u18 else "—"
         g18_str = f"{g18['chroma_rms']:.3f} / {g18['fft_peak_ratio']:.1f}" if g18 else "—"
+        ip_key = _CARD_TO_INPLACE_KEY.get(c["id"])
+        if ip_key and ip_key in inplace_hw_1b:
+            bt = inplace_hw_1b[ip_key]["cudnn_bench_True"]
+            hw_str = f"{bt['median_ms']} ms (12-31) / {bt['vram_steady_GB']:.3f} GB"
+        elif c["id"] == "pmrnet_v76_g12_15ep":
+            hw_str = f"{hw['infer_4k_ms']} ms (01-01) / {hw['vram_4k_GB']} GB"
+        else:
+            hw_str = f"{hw['infer_4k_ms']} ms / {hw['vram_4k_GB']} GB"
         lines.append(
             f"| **{c['name']}** | {hw['params_M']:.2f} | {hw['macs_4k_T']:.3f} | "
-            f"{hw['infer_4k_ms']} ms / {hw['vram_4k_GB']} GB | {hw['onnx_fp16']} | "
+            f"{hw_str} | {hw['onnx_fp16']} | "
             f"**{v['psnr']:.3f} dB** | {v['ssim']:.4f} | {v['lpips']:.4f} | "
             f"{u18_str} | {g18_str} | "
             f"[{c['id']}.json](cards/{c['id']}.json) |"
@@ -278,6 +319,8 @@ def rebuild_leaderboard() -> Path:
         ("pmrnet_v83a_15ep", "`PMRNet-v8.3-A (Repro +5 Macro COLA, Paper 2 Core)` — `exp37_v83a_bounded_lka_15ep`"),
         ("pmrnet_v83b_15ep", "`PMRNet-v8.3-B (Repro +7 H/4+Macro COLA, Paper 2)` — `exp38_v83b_h4cola_bounded_15ep`"),
         ("mznet_m_15ep_repro", "`MZNet-M (Repro Deterministic Loader Anchor, seed=2026/data_seed=2026)` — `exp39_mznet_m_repro_15ep`"),
+        ("pmrnet_v75_repro_15ep", "`PMRNet-v7.5 (Repro Unbounded-LKA Control, init_sha256=75d9bb92...)` — `exp40_v75_repro_15ep`"),
+        ("pmrnet_v76_g12_15ep", "`PMRNet-v7.6-g12 (Repro Bounded-LKA g=12, init_sha256=75d9bb92...)` — `exp42_v76_g12_15ep`"),
     ]
     lines += [
         "",

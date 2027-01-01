@@ -172,10 +172,18 @@ def _build_model(arch_key: str) -> nn.Module:
 
 
 def _state_dict_sha256(model: nn.Module) -> str:
-    """Compute deterministic SHA-256 fingerprint of a model's initial parameters."""
+    """Compute deterministic SHA-256 fingerprint of a model's initial parameters & structural buffers.
+
+    Excludes `_BoundedLinearLKA.bound_g_buf` so identical-seed weight parity checks between
+    unbounded `_LinearLKA` (`v7.5-Repro`) and bounded `_BoundedLinearLKA` (`v7.6` / `v7.6-g12`)
+    remain comparable to archived `init_weight_sha256` fingerprints.
+    """
     h = hashlib.sha256()
-    for k in sorted(model.state_dict().keys()):
-        t = model.state_dict()[k].detach().cpu().contiguous().numpy()
+    sd = model.state_dict()
+    for k in sorted(sd.keys()):
+        if k.endswith(".bound_g_buf"):
+            continue
+        t = sd[k].detach().cpu().contiguous().numpy()
         h.update(k.encode("utf-8"))
         h.update(t.tobytes())
     return h.hexdigest()
@@ -541,7 +549,10 @@ def run_preflight(arches: list[str], device: torch.device, save_onnx_dir: Path |
         assert hw["fp16_stress"]["lka_ext_finite"] and hw["fp16_stress"]["attn_bound_finite"] and hw["fp16_stress"]["full_ext_finite"], f"FP16 stress failed: {hw['fp16_stress']}"
         if hw["n_bounded_lka"] > 0:
             expected_g = float(ARCH_SPECS[k]["cfg"].get("bound_lka_g", 6.0))
-            assert hw["fp16_stress"]["attn_bound_max_abs"] <= expected_g + 1e-4
+            amax = hw["fp16_stress"]["attn_bound_max_abs"]
+            assert expected_g * 0.99 <= amax <= expected_g + 1e-4, (
+                f"Bounded-LKA saturation mismatch for {k}: got {amax:.4f}, expected ~{expected_g:.4f}"
+            )
 
         smoke = _train_smoke_2steps(k, device)
         assert smoke["all_finite"] and smoke["n_lka_with_nonzero_grad"] == (hw["n_bounded_lka"] + hw["n_unbounded_lka"])
