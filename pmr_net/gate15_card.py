@@ -133,7 +133,12 @@ def _build_strict_fp32_rows(cards: list[dict]) -> list[dict]:
             vram_st_F = hw.get("vram_bench_false_GB", hw["vram_4k_GB"])
             ms_T = hw["infer_4k_ms"]
             ms_F = hw.get("infer_4k_bench_false_ms", hw["infer_4k_ms"])
-            hw_tag = "isolated 01-01 hot" if c["id"] == "pmrnet_v76_g12_15ep" else "isolated 12-31"
+            if c["id"] == "pmrnet_v76_g12_15ep":
+                hw_tag = "isolated 01-01 hot"
+            elif c["id"] in ("mznet_s_15ep_repro", "mznet_m_ffsc_cola_15ep"):
+                hw_tag = "isolated 01-01"
+            else:
+                hw_tag = "isolated 12-31"
         batch_lbl = (
             f"Repro (`s={repro.get('init_seed')}/d={repro.get('data_seed')}`, {hw_tag})"
             if repro.get("deterministic_loader")
@@ -218,7 +223,7 @@ def rebuild_leaderboard() -> Path:
         "# 15-Epoch Standardized Gate Leaderboard (UHDM 4K)",
         "",
         "> **Fixed Gate Protocol**: `15 epochs (33,750 steps, BS=2)` · `768x768` official UHDM (no rot90/flip) · Official `1.0*(L1 + VGG224_relu3_3)` on `(out1, out2, out3)` · `Adam(4e-4 -> 1e-5 Cosine, betas=(0.9, 0.9), wd=0, warmup=300, clip=5.0)` · `EMA 0.998`.",
-        f"> **Strict Protocol Separation**: Table 1A reports **strict IEEE `fp32`** (`TF32=False, autocast=False`, official ECCV 22 centered mean pad, `FlopCounterMode` `conv/matmul MACs`). **HW Mode Caveat**: `Repro` rows (`exp35–40`) were timed in isolated subprocesses; the 5 `Legacy` rows come from `exp31`'s single-process serial benchmark (where `v8.2`'s `4.00G` cold VRAM reflects cuDNN cache reuse rather than absence of the `9.98G` cold spike seen on isolated `v8.3-A`). Do NOT compare 4K `ms` across different run dates/batches (`inplace_lka_vram_verify.json` same-batch 12-31 isolated `bench=T` after inference-only in-place `_BoundedLinearLKA`: `v7.5-Repro 685.6 ms / 4.004G`, `v7.6 729.6 ms / 4.002G` [`+44.0 ms`, `-0.505G` saved with `0.000e+00` diff], `v8.3-Spatial 700.2 ms / 4.002G`, `v8.3-A 739.5 ms / 4.004G`, `v8.3-B 890.6 ms / 4.003G`). Table 1B archives the **legacy `bf16` reflect-pad Val50 screening** protocol consistently across all {len(cards)} gate cards. **Never mix Table 1A and Table 1B numbers.**",
+        f"> **Strict Protocol Separation**: Table 1A reports **strict IEEE `fp32`** (`TF32=False, autocast=False`, official ECCV 22 centered mean pad, `FlopCounterMode` `conv/matmul MACs`). **HW Mode Caveat**: `Repro` rows (`exp35–44`) were timed in isolated subprocesses; the 5 `Legacy` rows come from `exp31`'s single-process serial benchmark (where `v8.2`'s `4.00G` cold VRAM reflects cuDNN cache reuse rather than absence of the `9.98G` cold spike seen on isolated `v8.3-A`). Do NOT compare 4K `ms` across different run dates/batches (`inplace_lka_vram_verify.json` same-batch 12-31 isolated `bench=T` after inference-only in-place `_BoundedLinearLKA`: `v7.5-Repro 685.6 ms / 4.004G`, `v7.6 729.6 ms / 4.002G` [`+44.0 ms`, `-0.505G` saved with `0.000e+00` diff], `v8.3-Spatial 700.2 ms / 4.002G`, `v8.3-A 739.5 ms / 4.004G`, `v8.3-B 890.6 ms / 4.003G`). Table 1B archives the **legacy `bf16` reflect-pad Val50 screening** protocol consistently across all {len(cards)} gate cards. **Never mix Table 1A and Table 1B numbers.**",
         "> **RNG Batch Caveat**: `Legacy (exp18–30)` runs initialized model weights before calling `seed_all(2026)` and used `persistent_workers=True`; `Repro (s=2026/d=2026)` runs (`exp35+`) call `seed_all(2026)` strictly before model instantiation with an independent deterministic `DataLoader` (`data_seed=2026`). Treat small cross-batch gaps as single-seed screening signals until multi-seed & same-RNG anchor validation.",
         "> **Long-Run Rule**: Kept strictly separate from the 15-ep gate; only architectures passing the gate advance to long training with fixed milestones at **Ep 30 / 60 / 100**.",
         "",
@@ -271,7 +276,7 @@ def rebuild_leaderboard() -> Path:
         if ip_key and ip_key in inplace_hw_1b:
             bt = inplace_hw_1b[ip_key]["cudnn_bench_True"]
             hw_str = f"{bt['median_ms']} ms (12-31) / {bt['vram_steady_GB']:.3f} GB"
-        elif c["id"] == "pmrnet_v76_g12_15ep":
+        elif c["id"] in {"pmrnet_v76_g12_15ep", "mznet_s_15ep_repro", "mznet_m_ffsc_cola_15ep"}:
             hw_str = f"{hw['infer_4k_ms']} ms (01-01) / {hw['vram_4k_GB']} GB"
         else:
             hw_str = f"{hw['infer_4k_ms']} ms / {hw['vram_4k_GB']} GB"
@@ -321,6 +326,8 @@ def rebuild_leaderboard() -> Path:
         ("mznet_m_15ep_repro", "`MZNet-M (Repro Deterministic Loader Anchor, seed=2026/data_seed=2026)` — `exp39_mznet_m_repro_15ep`"),
         ("pmrnet_v75_repro_15ep", "`PMRNet-v7.5 (Repro Unbounded-LKA Control, init_sha256=75d9bb92...)` — `exp40_v75_repro_15ep`"),
         ("pmrnet_v76_g12_15ep", "`PMRNet-v7.6-g12 (Repro Bounded-LKA g=12, init_sha256=75d9bb92...)` — `exp42_v76_g12_15ep`"),
+        ("mznet_s_15ep_repro", "`MZNet-S (Official Repro Deterministic Loader, 7.46M / 0.596T)` — `exp43_mznet_s_repro_15ep`"),
+        ("mznet_m_ffsc_cola_15ep", "`MZNet-M + FactorizedFFSC + COLA-LSAN (Plug-and-Play Repro)` — `exp44_mznet_m_ffsc_cola_15ep`"),
     ]
     lines += [
         "",
